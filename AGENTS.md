@@ -1,6 +1,7 @@
 # Working on ink-landscape
 
 - This is an independent TypeScript library. Keep the data/geometry core usable without a browser or Canvas.
+- Maintain specifications in this repository. See openspec/README.md; keep accepted requirements in openspec/specs/ and proposed changes in openspec/changes/.
 - Canvas 2D is the initial backend. Shader support is planned, not implemented or required.
 - Preserve composable, editable stroke data. Let callers supply their own paths, regions and direction fields.
 - Traditional technique names describe procedural approximations until visual comparison establishes their scope.

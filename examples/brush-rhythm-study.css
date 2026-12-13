@@ -1,0 +1,23 @@
+main { max-width: 1136px; font-variant-numeric: tabular-nums; }
+header, .transport, nav, figcaption { display: flex; align-items: center; }
+header, figcaption { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+h1 { margin: 8px 0; }
+h2 { font-size: 18px; font-weight: 500; margin: 18px 0 8px; }
+button { height: 36px; min-width: 44px; font: inherit; color: inherit; cursor: pointer; }
+nav button { background: transparent; border: 0; border-bottom: 2px solid #dedfd8; padding: 0 16px; }
+nav button[aria-pressed="true"] { border-color: #a3412a; color: #933720; }
+.transport { gap: 12px; margin-top: 8px; padding: 8px 0; border-block: 1px solid #dedfd8; }
+#play { color: white; background: #285648; border: 0; border-radius: 4px; }
+button:hover { opacity: .8; }
+#time { min-width: 0; flex: 1; accent-color: #285648; cursor: pointer; }
+#clock { min-width: 7em; text-align: right; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+figure { overflow: visible; margin: 0; }
+figcaption { font-size: 15px; padding: 6px 0; }
+canvas { width: 100%; min-width: 0; aspect-ratio: 7 / 3; }
+p { margin: 6px 0; color: #536158; font-size: 14px; }
+.failed { color: #933720; }
+@media (max-width: 640px) {
+  .pair { grid-template-columns: 1fr; gap: 4px; }
+  .transport { gap: 6px; }
+}

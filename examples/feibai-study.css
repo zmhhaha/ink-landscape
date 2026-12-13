@@ -1,0 +1,8 @@
+body { margin: 0; color: #202822; background: #fcfcfa; font: 16px system-ui, sans-serif; }
+main { max-width: 1240px; margin: auto; padding: 16px; }
+h1 { font-size: 24px; font-weight: 500; }
+small { display: inline-block; color: #57675f; font-size: 16px; }
+figure { margin: 0 0 20px; overflow: auto; }
+canvas { display: block; width: 100%; min-width: 840px; }
+summary { cursor: pointer; }
+pre { overflow: auto; }

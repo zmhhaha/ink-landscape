@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>行笔节奏 | Ink Landscape</title>
+  <link rel="stylesheet" href="./feibai-study.css">
+  <link rel="stylesheet" href="./brush-rhythm-study.css">
+  <script type="module" src="./brush-rhythm-study.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>行笔节奏 <small>中锋 · 同笔等时</small></h1>
+      <nav aria-label="笔路">
+        <button type="button" aria-pressed="true">主例</button>
+        <button type="button" aria-pressed="false">换例</button>
+      </nav>
+    </header>
+    <div class="transport">
+      <button type="button" id="play" title="播放" aria-label="播放">&#9654;&#xfe0e;</button>
+      <input id="time" type="range" min="0" max="2.4" step="0.01" value="1.2" aria-label="绝对时间（秒）">
+      <output id="clock" for="time"></output>
+    </div>
+    <div id="sheets"></div>
+  </main>
+</body>
+</html>

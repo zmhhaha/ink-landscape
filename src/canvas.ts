@@ -9,7 +9,8 @@ import type {
 } from './types.js';
 import { sampleStrokePath } from './path.js';
 import { copyStrokeBrush } from './brush-state.js';
-import { drawContactStroke } from './canvas-contact.js';
+import { drawContactStroke, type ContactStudy, type DipMode, type TuftLayout } from './canvas-contact.js';
+import type { TwistMode } from './brush-twist.js';
 
 const TAU = Math.PI * 2;
 const EPSILON = 1e-8;
@@ -246,7 +247,48 @@ function drawDot(ctx: CanvasRenderingContext2D, mark: StrokeMark, sample: PathSa
   }
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number): void {
+/** A/B study: use the shared field to stagger lifts, not to add pigment.
+ * Each window only permutes its tuft's existing contact values. */
+function retimeContacts(
+  mark: StrokeMark, path: readonly PathSample[], visible: readonly PathSample[],
+  group: number, fiber: number, contactLength: number, phase: number,
+): number[] {
+  const scale = Math.max(8, mark.width * 1.3);
+  const lag = (hash(mark.seed, fiber, 264) - .5) * .38;
+  const at = (distance: number, stretch: number, delay: number) =>
+    noise(mark.seed, distance / (contactLength * stretch) + phase, fiber + 43) * .74
+    + noise(mark.seed, distance / scale + delay, group + 231) * .26;
+  const timing = path.map(p => at(p.distance, 1, 0));
+  const guide = path.map(p => at(p.distance, 2.6, lag));
+
+  // Offset the windows between tufts. Preserve both endpoints and light lifts.
+  const span = mark.width * 2.6;
+  let end = span * (.4 + hash(mark.seed, fiber, 265) * .6);
+  for (let first = 1; first < path.length - 1;) {
+    if (path[first]!.pressure < .3) { first++; continue; }
+    let last = first + 1;
+    while (last < path.length - 1 && path[last]!.distance < end && path[last]!.pressure >= .3) last++;
+    const indices = Array.from({ length: last - first }, (_, j) => first + j);
+    indices.sort((a, b) => guide[a]! - guide[b]!);
+    const values = timing.slice(first, last).sort((a, b) => a - b);
+    for (let j = 0; j < indices.length; j++) timing[indices[j]!] = values[j]!;
+    first = last;
+    end = path[first]!.distance + span;
+  }
+  // Interpolate a partial reveal only across a retimed interval. An untouched
+  // interval still uses the original noise at the exact reveal distance.
+  const tip = visible.length - 1;
+  const distance = visible[tip]!.distance;
+  if (tip > 0 && distance < path[tip]!.distance) {
+    const a = path[tip - 1]!.distance, b = path[tip]!.distance;
+    const from = timing[tip - 1]!, to = timing[tip]!;
+    timing[tip] = from === at(a, 1, 0) && to === at(b, 1, 0)
+      ? at(distance, 1, 0) : mix(from, to, (distance - a) / (b - a));
+  }
+  return timing;
+}
+
+function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number, study: boolean): void {
   const complete = sampleStroke(mark);
   const samples = partialSamples(complete, progress).map(sample => ({
     ...sample, halfWidth: halfWidth(mark, sample),
@@ -296,15 +338,18 @@ function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: n
       const contactLength = Math.max(3, mark.width * (0.2 + hash(mark.seed, fiber, 82) * 0.55));
       const phase = hash(mark.seed, fiber, 83) * 19;
       const group = Math.floor((offset + 1) * 2);
+      const timing = study && mark.width >= 6 && mark.dryness >= .6
+        ? retimeContacts(mark, complete, samples, group, fiber, contactLength, phase) : undefined;
       const run: FiberSample[] = [];
       let previous: FiberSample | undefined;
       ctx.globalAlpha = mark.opacity * (0.22 + hash(mark.seed, fiber, 14) * 0.58)
         * (0.5 + mark.dryness * 0.5);
-      for (const sample of samples) {
+      for (let i = 0; i < samples.length; i++) {
+        const sample = samples[i]!;
         const along = sample.distance / contactLength + phase;
         // Nearby bristles share some contact but retain independent gaps and splitting.
         const shared = sample.contact[group]!;
-        const contact = noise(mark.seed, along, fiber + 43) * 0.74 + shared * 0.26;
+        const contact = timing?.[i] ?? (noise(mark.seed, along, fiber + 43) * 0.74 + shared * 0.26);
         const threshold = 0.04 + mark.dryness * 0.48 + Math.pow(mark.dryness, 3) * 0.17
           - (broad ? 0.06 * (1 - mark.dryness) : 0) + (1 - sample.pressure) * 0.09
           + mark.dryness * sample.distance / length * 0.06;
@@ -423,6 +468,53 @@ export function renderCanvas(
   scene: InkScene,
   options: RenderOptions = {},
 ): RenderStats {
+  return paintScene(ctx, scene, options);
+}
+
+/** @internal A/B study only. Not exported by any public package entrypoint. */
+export function renderFeibaiStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {},
+): RenderStats {
+  return paintScene(ctx, scene, options, 'feibai');
+}
+
+/** @internal Separate from the ordinary-brush feibai experiment. */
+export function renderPressureReleaseStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {},
+): RenderStats {
+  return paintScene(ctx, scene, options, 'pressure-release');
+}
+
+/** @internal B03 and B06: only the controlled brush's transverse tuft layout changes. */
+export function renderTuftStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, mode: TuftLayout,
+): RenderStats {
+  if (mode !== 'wrapped' && mode !== 'spread' && mode !== 'joined' && mode !== 'split-return'
+    && mode !== 'lift-together' && mode !== 'lift-staggered') {
+    throw new RangeError('Invalid tuft layout');
+  }
+  return paintScene(ctx, scene, options, mode);
+}
+
+/** @internal All three B04 variants share a diagnostic load, including the fixed reference. */
+export function renderTwistStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, mode: TwistMode,
+): RenderStats {
+  if (mode !== 'fixed' && mode !== 'turn' && mode !== 'return') throw new RangeError('Invalid brush twist');
+  return paintScene(ctx, scene, options, mode);
+}
+
+/** @internal B07: redistribute initial ink without moving or turning the tufts. */
+export function renderDipStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, mode: DipMode,
+): RenderStats {
+  if (mode !== 'even' && mode !== 'positive' && mode !== 'negative') throw new RangeError('Invalid brush dip');
+  return paintScene(ctx, scene, options, mode);
+}
+
+function paintScene(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, study?: 'feibai' | ContactStudy,
+): RenderStats {
   validate(scene, options);
   const time = options.time ?? Infinity;
   let strokeCount = 0;
@@ -450,8 +542,8 @@ export function renderCanvas(
       if (progress <= 0 || mark.opacity <= 0) continue;
       ctx.globalAlpha = 1;
       if (mark.kind === 'stroke') {
-        if (mark.brush) drawContactStroke(ctx, mark, progress);
-        else drawStroke(ctx, mark, progress);
+        if (mark.brush) drawContactStroke(ctx, mark, progress, study === 'feibai' ? undefined : study);
+        else drawStroke(ctx, mark, progress, study === 'feibai');
         strokeCount++;
       } else {
         drawWash(ctx, mark, progress);

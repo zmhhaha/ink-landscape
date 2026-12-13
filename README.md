@@ -84,6 +84,8 @@ npm run dev
 
 ## 文档与研究
 
+[本地 OpenSpec 与优化顺序](openspec/README.md) · [现行规格书](openspec/specs/ink-landscape-techniques/spec.md) · [提按与回弹试验设计](openspec/changes/study-brush-pressure-release/design.md)
+
 [需求与架构](docs/requirements.md) · [创作 Agent Skill](skills/ink-landscape/SKILL.md) · [研究记录与全部历史入口](docs/CHANGELOG-research.md) · [笔法学习册](examples/technique-atlas.html) · [《芥子园》选读](docs/learning/jieziyuan.md)
 
-文献阅读、程序实现和艺术评价分别记录。批次样片、参考调研与已知局限保留在研究记录中，供继续比较和改进。
+首轮飞白设计见[笔墨技法库设计：让同一笔画得更好](docs/brush-quality-design.md)。以相同输入比较笔触与墨色，换笔路验证改善是否稳定。整幅作品留作阶段性对照，不要求每次优化都回放。研究批次保存技法样片、参考调研与已知局限，文献阅读、程序实现和艺术评价分别记录。

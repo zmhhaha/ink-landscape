@@ -1,4 +1,5 @@
 import { sampleBrushContact } from './brush-contact.js';
+import { projectTuft, twistFrame, twistTuft, type TwistMode } from './brush-twist.js';
 import type { BrushContactSample } from './brush-contact.js';
 import type { StrokeMark } from './types.js';
 
@@ -85,18 +86,109 @@ function releaseFilaments(mark: StrokeMark, samples: readonly BrushContactSample
   return result;
 }
 
-function prepare(mark: StrokeMark): Plan {
-  // Mutable JSON must be re-evaluated when callers edit it in place.
-  const immutable = Object.isFrozen(mark) && Object.isFrozen(mark.points) && mark.points.every(Object.isFrozen)
+/** @internal Study only: retain spread over distance, never over playback frames. */
+export function releaseHalfWidths(samples: readonly BrushContactSample[], width: number): number[] {
+  const reach = width * .35;
+  let spread = 0;
+  return samples.map(({ halfWidth, distance }, i) => {
+    if (i === 0 || halfWidth === 0 || spread <= halfWidth) {
+      spread = halfWidth;
+    } else {
+      const ds = distance - samples[i - 1]!.distance;
+      spread = Math.min(1.25 * halfWidth, halfWidth + (spread - halfWidth) * Math.exp(-ds / reach));
+    }
+    return spread;
+  });
+}
+
+export type TuftLayout = 'wrapped' | 'spread' | 'joined' | 'split-return' | 'lift-together' | 'lift-staggered';
+export type DipMode = 'even' | 'positive' | 'negative';
+export type ContactStudy = 'pressure-release' | TuftLayout | TwistMode | DipMode;
+
+/** @internal Average (3x - x^3) / 2 across each tuft so unequal widths still balance. */
+export function dipLoad(mode: DipMode, midpoint: number, halfSpan: number): number {
+  const bias = midpoint * (3 - midpoint * midpoint - halfSpan * halfSpan) / 2;
+  const strength = mode === 'even' ? 0 : mode === 'positive' ? .48 : -.48;
+  return .5 + strength * bias;
+}
+
+/** @internal Vary tuft spacing, not the contact envelope or individual radii. */
+export function tuftOffset(u: number, progress: number, shift: number, spread: boolean): number {
+  const wrapped = u * (.52 + .15 * u * u);
+  if (!spread) return wrapped;
+  const t = progress - shift;
+  const part = clamp((Math.min(t, 1 - t) - .18) / .27);
+  if (part === 1) return u;
+  return wrapped + (u - wrapped) * part * part * (3 - 2 * part);
+}
+
+/** Signed progress through one outer group's opening, with zero at maximum spread. */
+function tuftPhase(group: number, count: number, progress: number, shift: number, reach: number): number {
+  const rank = Math.min(group, count - 1 - group);
+  if (rank > 1 || reach <= 0) return Infinity;
+  const side = group < count / 2 ? -1 : 1;
+  const peak = .5 + side * .11 + shift + rank * .02;
+  const span = Math.min(.20, reach) * (rank === 0 ? 1 : .74);
+  return (progress - peak) / span;
+}
+
+/** @internal The two outer groups peel away on each side. Never reassign a wandering fiber. */
+export function tuftRelease(group: number, count: number, progress: number, shift: number, reach: number): number {
+  const t = 1 - Math.abs(tuftPhase(group, count, progress, shift, reach));
+  if (t <= 0) return 0;
+  return (group === 0 || group === count - 1 ? 1 : .76) * t * t * (3 - 2 * t);
+}
+
+const liftHalfGap = .13;
+
+/** @internal Reduce contact only; a lifted strand can never restore missing ink. */
+export function tuftContact(group: number, count: number, progress: number, shift: number, reach: number,
+  branch?: number): number {
+  if (group !== 0 && group !== count - 1) return 1;
+  const phase = tuftPhase(group, count, progress, shift, reach);
+  // The narrow branches let go before the broad one. Omit the branch to lift in unison.
+  const lift = branch === 1 ? -.14 : branch === 0 ? .34 : .10;
+  const t = clamp((Math.abs(phase - lift) - liftHalfGap) / (phase < lift ? .34 : .43));
+  return t * t * (3 - 2 * t);
+}
+
+/** @internal Keep the gathered strands at the ink edge, not a second parallel outline. */
+export function joinedCenter(wrapped: number, edge: number, halfWidth: number, release: number): number {
+  const slack = Math.max(0, Math.abs(wrapped) - edge);
+  const pull = Math.min(slack * .92, edge);
+  // A wandering strand near the axis must not jump across it when its sign changes.
+  const travel = Math.min(.19 * halfWidth, Math.abs(wrapped));
+  return wrapped + Math.sign(wrapped) * (release * (travel + pull) - pull);
+}
+
+function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
+  // Neither experimental plans nor mutable JSON may reuse the default cache.
+  const cacheable = !study && Object.isFrozen(mark) && Object.isFrozen(mark.points) && mark.points.every(Object.isFrozen)
     && !!mark.brush && Object.isFrozen(mark.brush) && Object.isFrozen(mark.brush.controls) && mark.brush.controls.every(Object.isFrozen);
-  const stored = immutable ? cache.get(mark) : undefined;
+  const stored = cacheable ? cache.get(mark) : undefined;
   if (stored) return stored;
   const samples = sampleBrushContact(mark), bands: Band[] = [];
+  const widths = study === 'pressure-release' && samples.every(sample => sample.side === 0)
+    ? releaseHalfWidths(samples, mark.width) : undefined;
   const length = samples.at(-1)!.distance;
+  const eligible = study && study !== 'pressure-release' && length > 0
+    && samples.every(sample => sample.side === 0 && sample.dryness > .16);
+  const lift = eligible && (study === 'lift-together' || study === 'lift-staggered');
+  const join = lift || (eligible && (study === 'joined' || study === 'split-return'));
+  const regroup = join || (eligible && (study === 'wrapped' || study === 'spread'));
+  // Limit the detached run on long sweeps to a few brush widths.
+  const splitReach = join && study !== 'joined' ? 1.3 * mark.width / length : 0;
+  // One zero-width station still joins two ribbons. Allow two 2-unit spacings.
+  const canLift = lift && Math.min(.20, splitReach) * length * (2 * liftHalfGap) >= 4
+    && samples.every(sample => sample.dryness < .76 && sample.inkLoad > 0);
+  const frames = eligible && (study === 'fixed' || study === 'turn' || study === 'return')
+    ? samples.map(sample => twistFrame(study, sample.distance / length)) : undefined;
+  const dip = eligible && (study === 'even' || study === 'positive' || study === 'negative') ? study : undefined;
   // Material coordinates follow arc length, independently of playback time.
   // Both sides stay inside the authored contact envelope, but they do not
   // inherit the same edge. The tip trajectory and pressure data remain intact.
-  const wetBody = samples.map(sample => {
+  const wetBody = samples.map((sample, index) => {
+      const halfWidth = widths?.[index] ?? sample.halfWidth;
       const fineScale = Math.max(1.4, mark.width * .075);
       const broadScale = Math.max(5, mark.width * .38);
       const leftGrain = noise(mark.seed, sample.distance / fineScale, 600);
@@ -116,7 +208,7 @@ function prepare(mark: StrokeMark): Plan {
       const right = clamp(contact * (1 - rightRough * (.25 + rightGrain * .75)
         - (1 - rightBody) * .10));
       return { x: sample.centerX, y: sample.centerY, nx: sample.nx, ny: sample.ny,
-        left: sample.halfWidth * left, right: sample.halfWidth * right, distance: sample.distance };
+        left: halfWidth * left, right: halfWidth * right, distance: sample.distance };
   });
   // Unequal tufts contain a broad deposit and narrower offshoots. Their spacing
   // and breadth vary together; this avoids equally spaced parallel comb teeth.
@@ -132,6 +224,8 @@ function prepare(mark: StrokeMark): Plan {
     const breadth = branch === 0 ? weights[group]! / sum * (.76 + hash(mark.seed, group, 703) * .74)
       : (.055 + hash(mark.seed, fiber, 704) * .24) / count;
     const phase = hash(mark.seed, group, 705) * 17;
+    const shift = regroup ? (hash(mark.seed, group, 706) - .5) * .07 : 0;
+    const tuft = frames ? twistTuft(offset, group, hash(mark.seed, 0, 707)) : undefined;
     const points = samples.map((sample, index) => {
       const along = sample.distance / Math.max(3, mark.width * (.14 + hash(mark.seed, group, 706) * .45));
       const shared = noise(mark.seed, along * .65 + phase, 710 + group);
@@ -145,7 +239,21 @@ function prepare(mark: StrokeMark): Plan {
       const amount = clamp((contact - threshold) / .19);
       const taper = amount * amount * (3 - 2 * amount);
       const wander = ((slow - .5) * .24 + (shared - .5) * .12) * Math.min(1, mark.width / 5);
-      const center = clamp(offset + wander, -.99, .99) * sample.halfWidth;
+      const halfWidth = widths?.[index] ?? sample.halfWidth;
+      const u = clamp(offset + wander, -.99, .99);
+      const originalCenter = u * halfWidth;
+      let center = originalCenter;
+      if (regroup) {
+        const t = sample.distance / length;
+        center = tuftOffset(u, t, shift, study === 'spread') * halfWidth;
+        if (join) {
+          const edge = center < 0 ? wetBody[index]!.right : wetBody[index]!.left;
+          const release = tuftRelease(group, count, t, shift, splitReach);
+          // Strong local contact holds the three branches of a tuft together.
+          center = joinedCenter(center, edge, halfWidth, release * clamp(1.4 - shared));
+        }
+      }
+      if (frames && tuft) center = projectTuft(u, tuft.depth, frames[index]!) * halfWidth;
       // Tufts release at different distances near nonzero-pressure endpoints;
       // zero-pressure endpoints still collapse exactly to the authored tip.
       const endReach = Math.min(length * .08, mark.width * .20);
@@ -153,30 +261,35 @@ function prepare(mark: StrokeMark): Plan {
       const finishDistance = hash(mark.seed, group, 731) * endReach;
       const ends = endReach > 0 ? clamp((sample.distance + endReach - entryDistance) / endReach)
         * clamp((length - sample.distance + endReach - finishDistance) / endReach) : 1;
-      const radius = Math.max(0, Math.min(sample.halfWidth - Math.abs(center),
-        sample.halfWidth * breadth * (.48 + slow * 1.2) * taper * ends)) * sample.inkLoad;
+      const touching = canLift ? tuftContact(group, count, sample.distance / length, shift, splitReach,
+        study === 'lift-staggered' ? branch : undefined) : 1;
+      const radius = Math.max(0, Math.min(halfWidth - Math.abs(originalCenter),
+        halfWidth * breadth * (.48 + slow * 1.2) * taper * ends)) * sample.inkLoad * touching;
       const edge = noise(mark.seed, sample.distance / Math.max(1.2, mark.width * .055), 950 + fiber);
       // Wet tufts merge into the same silhouette as the body. Otherwise their
       // separate parallel strands would trace a second outline outside it.
       // As contact dries, the envelope opens up into actual spaces between tufts.
       const wet = clamp((.48 - sample.dryness) / .32);
-      const upper = sample.halfWidth * (1 - wet) + wetBody[index]!.left * wet;
-      const lower = -sample.halfWidth * (1 - wet) - wetBody[index]!.right * wet;
+      const upper = halfWidth * (1 - wet) + wetBody[index]!.left * wet;
+      const lower = -halfWidth * (1 - wet) - wetBody[index]!.right * wet;
       const clippedCenter = clamp(center, lower, upper);
       const left = Math.max(0, Math.min(upper, center + radius * (.72 + edge * .28)) - clippedCenter);
       const right = Math.max(0, clippedCenter - Math.max(lower, center - radius * (1 - edge * .28)));
       return { x: sample.centerX + sample.nx * clippedCenter, y: sample.centerY + sample.ny * clippedCenter,
         nx: sample.nx, ny: sample.ny, left, right, distance: sample.distance };
     });
-    bands.push(...split(points, mark.opacity * (branch === 0 ? .65 + hash(mark.seed, group, 740) * .30
-      : .40 + hash(mark.seed, fiber, 741) * .46)));
+    const alpha = mark.opacity * (branch === 0 ? .65 + hash(mark.seed, group, 740) * .30
+      : .40 + hash(mark.seed, fiber, 741) * .46);
+    // All branches carry their original group's ink, even when they wander.
+    const load = dip ? dipLoad(dip, centerOfTuft, weights[group]! / sum) : tuft?.load ?? 1;
+    bands.push(...split(points, alpha * load));
   }
   // One wet body avoids concentric opacity shoulders. Drawing it last joins
   // the wetter tufts into a single deposit while leaving the dry gaps transparent.
-  bands.push(...split(wetBody, mark.opacity * .94));
+  bands.push(...split(wetBody, mark.opacity * .94 * (dip ? dipLoad(dip, 0, 1) : 1)));
   bands.push(...releaseFilaments(mark, samples));
   const plan = { length, bands };
-  if (immutable) cache.set(mark, plan);
+  if (cacheable) cache.set(mark, plan);
   return plan;
 }
 function prefix(points: readonly BandPoint[], distance: number): readonly BandPoint[] {
@@ -212,8 +325,8 @@ function ribbon(ctx: CanvasRenderingContext2D, points: readonly BandPoint[]): vo
 }
 
 /** Renderer-only deposit plan; no browser globals are needed by the data core. */
-export function drawContactStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number): void {
-  const plan = prepare(mark);
+export function drawContactStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number, study?: ContactStudy): void {
+  const plan = prepare(mark, study);
   ctx.save();
   try {
     if (mark.clip) {
