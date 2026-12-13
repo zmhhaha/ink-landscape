@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>松風溪釣</title>
+<style>body{margin:0; background:#f5f1e6;display:grid;place-items:center;min-height:100vh}canvas{width:min(100vw,150vh);height:auto;display:block}</style>
+<canvas aria-label="松風溪釣"></canvas>
+<script type="module">
+import {renderCanvas} from './dist/canvas.js'
+import {createRandom} from './dist/core.js'
+const params = new URLSearchParams(location.search)
+const rebuild = params.has('source')
+const paper = !params.has('plain')
+const canvas=document.querySelector('canvas')
+const ctx=canvas.getContext('2d',{willReadFrequently:true,colorType:'float16'})
+const s=2, w=canvas.width=1620*s,h=canvas.height=1080*s
+
+async function loadLayers() {
+  if (rebuild) {
+    const {paint} = await import('./songwind.mjs')
+    const {createInkScene} = await import('./dist/core.js')
+    const {getFractalNoise2D} = await import('./dist/natural.js')
+    return paint({createInkScene,createRandom,getFractalNoise2D})
+  }
+  const response = await fetch('./layers.json')
+  if (!response.ok) throw new Error('Cannot load the archived layers')
+  return response.json()
+}
+
+function finishPaper() {
+  // Modulate only the paper tooth and ink absorption, never the brush geometry.
+  const pixels=ctx.getImageData(0,0,w,h),data=pixels.data, r=createRandom(11517)
+  const fields=[]
+  for(const [a,b,k] of [[94,86,6],[28,23,4],[6,5,6],[3,1.4,7]]){
+    const nx=Math.ceil(w/(s*a))+2, ny=Math.ceil(h/(s*b))+2
+    const values=Float32Array.from({length:nx*ny},()=>k*(r()-.5))
+    fields.push({a:a*s,b:b*s,nx,values})
+  }
+  for(let j=0,p=0;j<h;j++)for(let i=0;i<w;i++,p+=4){
+    let grit=(r()+r()-1)*10
+    for(const {a,b,nx,values} of fields){
+      const x=i/a,y=j/b,X=x|0,Y=y|0,dx=x-X,dy=y-Y,index=Y*nx+X
+      grit += (1-dy)*(values[index]*(1-dx)+dx*values[index+1])+dy*((1-dx)*values[index+nx]+dx*values[index+nx+1])
+    }
+    const val=data[p+1]/255
+    grit *= .58+1.46*(1-Math.abs(val-.55)*2)
+    for(let c=p;c<p+3;c++) data[c]+=grit
+  }
+  ctx.putImageData(pixels,0,0)
+}
+
+try {
+  const layers = await loadLayers()
+  let count = 0
+  for (const [index, [, scene]] of layers.entries()) {
+    renderCanvas(ctx, scene, {time: 8, clear: index === 0, paperTexture: paper ? .04 : 0})
+    count += scene.marks.length
+  }
+  if (paper) finishPaper()
+  document.title = '松風溪釣 / ' + (rebuild ? '源码' : '笔迹') + ' / ' + count
+} catch (error) {
+  canvas.replaceWith(document.createTextNode(error.message))
+  throw error
+}
+</script>
