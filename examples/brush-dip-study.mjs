@@ -1,20 +1,9 @@
 import { renderDipStudy } from '../dist/canvas.js';
 import { sampleBrushContact } from '../dist/brush-contact.js';
-import { scene } from './tuft-spread-fixtures.mjs';
+import { dipSamples } from './brush-dip-fixtures.mjs';
 import { threeBrushSheet } from './three-brush-sheet.mjs';
 
 const variants = [['A  均蘸', 'even'], ['B  正侧浓', 'positive'], ['C  负侧浓', 'negative']];
-const straight = [[50, 120, .82], [510, 120, .82]];
-const samples = [
-  { label: 'S1  恒压', detail: [155, 75], scene: scene(straight, 58, .37) },
-  { label: 'S2  叶面', detail: [155, 49], scene: scene([
-    [76, 173, .22], [165, 106, .75], [289, 83, .99], [419, 104, .57], [496, 149, .04],
-  ], 74, .27, 37) },
-  { label: 'P1  湿笔', detail: [155, 75], scene: scene(straight, 58, .14) },
-  { label: 'H1  反向石面', detail: [215, 44], scene: scene([
-    [493, 158, .16], [363, 77, .89], [265, 106, .88], [127, 140, .74], [56, 108, .21],
-  ], 60, .42, 7127) },
-];
 
 // Paper-relative darkness sampled in pairs on the local contact normal.
 function balance(image, contacts, from, to) {
@@ -58,4 +47,4 @@ function dipFigure(sample) {
 }
 
 const gallery = document.querySelector('#brush-dip');
-for (const sample of samples) gallery.append(dipFigure(sample));
+for (const sample of dipSamples()) gallery.append(dipFigure(sample));

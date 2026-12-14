@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { renderCanvas, renderDipStudy, renderFeibaiStudy, renderPressureReleaseStudy, renderTuftStudy, renderTwistStudy } from '../dist/canvas.js';
+import {
+  renderCanvas, renderCohesionStudy, renderDepletionStudy, renderDipStudy, renderFeibaiStudy, renderMixStudy,
+  renderIntegratedStudy, renderCoreReserveStudy, renderPressureReleaseStudy, renderReboundStudy, renderTuftStudy, renderTwistStudy,
+} from '../dist/canvas.js';
 import { joinedCenter, releaseHalfWidths, tuftContact, tuftOffset, tuftRelease } from '../dist/canvas-contact.js';
 import { sampleBrushContact } from '../dist/brush-contact.js';
 import { createInkScene } from '../dist/core.js';
 import { createBrushDocument } from '../dist/brush-document.js';
+import { depletionSamples, depletionScene } from '../examples/brush-depletion-fixtures.mjs';
 import { pressureSamples } from '../examples/pressure-release-fixtures.mjs';
 
 const stroke = {
@@ -143,6 +147,11 @@ test('public entrypoints expose only the default Canvas renderer for scenes', as
     assert.equal('renderTuftStudy' in api, false);
     assert.equal('renderTwistStudy' in api, false);
     assert.equal('renderDipStudy' in api, false);
+    assert.equal('renderMixStudy' in api, false);
+    assert.equal('renderDepletionStudy' in api, false);
+    assert.equal('renderCohesionStudy' in api, false);
+    assert.equal('renderIntegratedStudy' in api, false);
+    assert.equal('renderCoreReserveStudy' in api, false);
   }
 });
 
@@ -171,27 +180,36 @@ test('release spread follows the authored press, lags over distance and resets o
   }
 });
 
-test('pressure release isolates both cache orders and replays absolute times', () => {
-  const first = pressureSamples()[0].scene, fresh = pressureSamples()[0].scene;
+const pressureRenderers = [renderPressureReleaseStudy, renderReboundStudy];
+
+test('pressure studies isolate both cache orders and replay absolute times on JSON', () => {
+  const first = pressureSamples()[0].scene;
   const a = sceneCommands(renderCanvas, first);
-  const b = sceneCommands(renderPressureReleaseStudy, first);
+  const [b, c] = pressureRenderers.map(render => sceneCommands(render, first));
   assert.notDeepEqual(b, a);
+  assert.notDeepEqual(c, a);
+  assert.notDeepEqual(c, b);
   assert.deepEqual(sceneCommands(renderCanvas, first), a);
-  assert.deepEqual(sceneCommands(renderPressureReleaseStudy, fresh), b);
-  assert.deepEqual(sceneCommands(renderCanvas, fresh), a);
-  const seek = time => sceneCommands(renderPressureReleaseStudy, first, time);
-  const late = seek(1.5);
-  assert.notDeepEqual(seek(.5), late);
-  assert.deepEqual(seek(1.5), late);
+  assert.deepEqual(sceneCommands(renderPressureReleaseStudy, first), b);
+  for (const [render, expected] of [[renderPressureReleaseStudy, b], [renderReboundStudy, c]]) {
+    const fresh = pressureSamples()[0].scene, json = JSON.parse(JSON.stringify(first));
+    assert.deepEqual(sceneCommands(render, fresh), expected);
+    assert.deepEqual(sceneCommands(renderCanvas, fresh), a);
+    const late = sceneCommands(render, first, 1.5);
+    assert.notDeepEqual(sceneCommands(render, first, .5), late);
+    assert.deepEqual(sceneCommands(render, first, 1.5), late);
+    assert.deepEqual(sceneCommands(render, json, 1.5), late);
+  }
 });
 
-test('pressure release preserves constant pressure, pure presses, side contact, ordinary strokes and washes', () => {
+test('pressure studies preserve constant pressure, pure presses, side contact, ordinary strokes and washes', () => {
   const [arch, constant, press] = pressureSamples();
   const side = structuredClone(arch.scene);
   // Side contact only at the beginning still excludes the entire stroke.
   side.marks[0].brush.controls[0].side = .4;
   for (const input of [constant.scene, press.scene, side, scene]) {
-    assert.deepEqual(sceneCommands(renderPressureReleaseStudy, input, 3), sceneCommands(renderCanvas, input, 3));
+    const original = sceneCommands(renderCanvas, input, 3);
+    for (const render of pressureRenderers) assert.deepEqual(sceneCommands(render, input, 3), original);
   }
 });
 
@@ -211,9 +229,10 @@ test('pressure release re-evaluates mutable JSON controls after editing and undo
   assert.deepEqual(json, input);
 });
 
-test('pressure release is not exported by public entrypoints', async () => {
+test('pressure studies are not exported by public entrypoints', async () => {
   for (const api of [await import('../dist/index.js'), await import('../dist/entrypoints/canvas.js')]) {
     assert.equal('renderPressureReleaseStudy' in api, false);
+    assert.equal('renderReboundStudy' in api, false);
   }
 });
 
@@ -368,11 +387,13 @@ test('tuft lifts protect both ends of the split stroke and fall back for dry or 
 
 const dipRenderers = ['even', 'positive', 'negative'].map(mode =>
   (ctx, input, options) => renderDipStudy(ctx, input, options, mode));
+const mixRenderer = (dip, mixing) => (ctx, input, options) => renderMixStudy(ctx, input, options, dip, mixing);
+const mixRenderers = ['exchange', 'blend'].map(mixing => mixRenderer('positive', mixing));
 
-test('tuft and dip layouts never restore paint at zero pressure or zero load', () => {
+test('tuft, dip and depletion studies never restore paint at zero pressure or zero load', () => {
   for (const zero of [{ pressure: 0 }, { inkLoad: 0 }]) {
     const empty = tuftScene({ controls: [{ at: 0, ...zero }, { at: 1, ...zero }] });
-    for (const render of [...tuftRenderers, ...dipRenderers]) {
+    for (const render of [...tuftRenderers, ...dipRenderers, ...mixRenderers, renderDepletionStudy, renderCohesionStudy, renderIntegratedStudy]) {
       assert.equal(sceneCommands(render, empty).some(([op]) => op === 'fill'), false);
     }
   }
@@ -403,10 +424,11 @@ test('twist modes share an opening but replay distinct paths independently of th
   assert.notDeepEqual(back, turn);
 });
 
+const isAlpha = ([op, key]) => op === 'set' && key === 'globalAlpha';
+const geometry = calls => calls.filter(call => !isAlpha(call));
+
 test('opposite dips redistribute opacity around even loading without changing any contact geometry', () => {
   const input = tuftScene({ dryness: .37 });
-  const isAlpha = ([op, key]) => op === 'set' && key === 'globalAlpha';
-  const geometry = calls => calls.filter(call => !isAlpha(call));
   const original = geometry(sceneCommands(renderCanvas, input));
   const [even, positive, negative] = dipRenderers.map(render => {
     const calls = sceneCommands(render, input);
@@ -422,10 +444,31 @@ test('opposite dips redistribute opacity around even loading without changing an
   }
 });
 
-test('dip studies replay JSON and absolute seeks without changing the source or default plan', () => {
+test('exchange redistributes only opacity, while blending also changes the brush deposit', () => {
+  const input = tuftScene({ dryness: .27 });
+  const [even, positive] = dipRenderers;
+  const [exchange, blend] = mixRenderers;
+  assert.deepEqual(sceneCommands(mixRenderer('even', 'exchange'), input), sceneCommands(even, input));
+  const original = sceneCommands(positive, input), mixed = sceneCommands(exchange, input);
+  assert.notDeepEqual(mixed.filter(isAlpha), original.filter(isAlpha));
+  assert.deepEqual(geometry(mixed), geometry(original));
+  assert.notDeepEqual(geometry(sceneCommands(blend, input)), geometry(original));
+});
+
+test('dry mixing falls back to the selected dip rather than the default renderer', () => {
+  for (const dryness of [.76, 1]) {
+    const input = tuftScene({ dryness });
+    const negative = sceneCommands(dipRenderers[2], input);
+    for (const method of ['exchange', 'blend']) {
+      assert.deepEqual(sceneCommands(mixRenderer('negative', method), input), negative);
+    }
+  }
+});
+
+test('ink studies replay JSON and absolute seeks without changing the source or default plan', () => {
   const input = tuftScene(), before = structuredClone(input);
   const original = sceneCommands(renderCanvas, input);
-  for (const render of dipRenderers) {
+  for (const render of [...dipRenderers, ...mixRenderers, renderDepletionStudy, renderCohesionStudy, renderIntegratedStudy]) {
     const json = JSON.parse(JSON.stringify(input));
     const late = sceneCommands(render, input, 1.5);
     assert.notDeepEqual(sceneCommands(render, input, .5), late);
@@ -437,11 +480,110 @@ test('dip studies replay JSON and absolute seeks without changing the source or 
   assert.deepEqual(input, before);
 });
 
-test('tuft, twist and dip studies preserve ordinary strokes, washes, mixed side contact and wet strokes', () => {
+test('depletion changes long wet strokes, resets per mark and never seeds the default cache', () => {
+  const wet = () => tuftScene({ dryness: .1 });
+  const input = wet(), original = sceneCommands(renderCanvas, wet());
+  const single = sceneCommands(renderDepletionStudy, input);
+  assert.notDeepEqual(single, original);
+  assert.deepEqual(sceneCommands(renderCanvas, input), original);
+  const pair = { ...input, marks: [input.marks[0], { ...wet().marks[0], id: 'second' }] };
+  const paths = calls => calls.filter(([op]) => ['moveTo', 'lineTo', 'quadraticCurveTo', 'fill'].includes(op));
+  assert.deepEqual(paths(sceneCommands(renderDepletionStudy, pair)), [...paths(single), ...paths(single)]);
+});
+
+test('depletion preserves a saturated short stroke, ordinary marks and any side contact', () => {
+  const short = createBrushDocument([{ x: 15, y: 40 }, { x: 85, y: 40 }], { width: 42, seed: 37 }).result;
+  const side = tuftScene({ controls: [{ at: .5, side: .4 }] });
+  for (const input of [scene, side, { ...scene, marks: [short] }]) {
+    assert.deepEqual(sceneCommands(renderDepletionStudy, input, 3), sceneCommands(renderCanvas, input, 3));
+  }
+});
+
+test('cohesion moves curved deposits without changing ribbon widths, paint or the other plans', () => {
+  // Each ribbon returns along its opposite edge after the first quadratic cap.
+  function widths(calls) {
+    const result = [], edge = [];
+    let returning = false;
+    for (const [op, x, y, endX, endY] of calls) {
+      if (op === 'moveTo') returning = false;
+      if (op === 'quadraticCurveTo') {
+        if (returning) continue;
+        returning = true;
+      } else if (op !== 'lineTo' && op !== 'moveTo') continue;
+      if (!returning) edge.push([x, y]);
+      else {
+        const [u, v] = edge.pop();
+        result.push(Math.hypot(u - (endX ?? x), v - (endY ?? y)));
+      }
+    }
+    assert.equal(edge.length, 0);
+    return result;
+  }
+  for (const pressure of [.2, 1]) {
+    const input = depletionScene(depletionSamples[3], pressure);
+    const original = sceneCommands(renderCanvas, input);
+    const a = sceneCommands(renderDepletionStudy, input), b = sceneCommands(renderCohesionStudy, input);
+    assert.notDeepEqual(b, a);
+    assert.deepEqual(b.map(([op]) => op), a.map(([op]) => op));
+    const paint = calls => calls.filter(([op]) => op === 'set');
+    assert.deepEqual(paint(b), paint(a));
+    const expected = widths(a);
+    assert.ok(widths(b).every((w, i) => Math.abs(w - expected[i]) < 1e-9));
+    assert.deepEqual(sceneCommands(renderDepletionStudy, input), a);
+    assert.deepEqual(sceneCommands(renderCanvas, input), original);
+    assert.deepEqual(sceneCommands(renderCohesionStudy, JSON.parse(JSON.stringify(input))), b);
+  }
+});
+
+test('cohesion keeps wet, short, side, ordinary and dry-body-free deposits unchanged', () => {
+  const [, wet, short] = depletionSamples;
+  const side = tuftScene({ controls: [{ at: .5, side: .4 }] });
+  for (const input of [scene, side, depletionScene(wet, 1), depletionScene(short, 1), tuftScene({ dryness: .8 })]) {
+    assert.deepEqual(sceneCommands(renderCohesionStudy, input, 3), sceneCommands(renderDepletionStudy, input, 3));
+  }
+});
+
+test('the integrated brush uses all four effects on one curved stroke without a diagnostic dip', () => {
+  const input = depletionScene(depletionSamples[3], 1);
+  const full = sceneCommands(renderIntegratedStudy, input);
+  const bodyAlpha = input.marks[0].opacity * .94;
+  assert.ok(full.some(call => isAlpha(call) && call[2] === bodyAlpha));
+  for (const omit of ['mixing', 'depletion', 'cohesion', 'rebound']) {
+    const result = sceneCommands((ctx, data, options) => renderIntegratedStudy(ctx, data, options, omit), input);
+    assert.notDeepEqual(geometry(result), geometry(full), omit);
+  }
+  assert.deepEqual(sceneCommands(renderIntegratedStudy, input), full);
+});
+
+test('core reserve replays without changing the first combined brush or touching side strokes', () => {
+  const input = depletionScene(depletionSamples[3], 1);
+  const baseline = sceneCommands(renderIntegratedStudy, input);
+  const core = sceneCommands(renderCoreReserveStudy, input);
+  assert.notDeepEqual(geometry(core), geometry(baseline));
+  sceneCommands(renderCoreReserveStudy, input, 0);
+  assert.deepEqual(sceneCommands(renderCoreReserveStudy, JSON.parse(JSON.stringify(input))), core);
+  assert.deepEqual(sceneCommands(renderIntegratedStudy, input), baseline);
+  const side = tuftScene({ controls: [{ at: .5, side: .4 }] });
+  assert.deepEqual(sceneCommands(renderCoreReserveStudy, side), sceneCommands(renderIntegratedStudy, side));
+});
+
+test('the integrated brush preserves side strokes, ordinary marks and washes, and rejects invalid omissions', () => {
+  const side = tuftScene({ controls: [{ at: .5, side: .4 }] });
+  for (const input of [scene, side]) {
+    assert.deepEqual(sceneCommands(renderIntegratedStudy, input, 3), sceneCommands(renderCanvas, input, 3));
+  }
+  const ctx = context();
+  assert.throws(() => renderIntegratedStudy(ctx, scene, {}, 'dip'), RangeError);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('other contact studies preserve ordinary strokes, washes, mixed side contact and wet strokes', () => {
   const side = tuftScene({ controls: [{ at: .5, side: .4 }] });
   for (const input of [scene, side, tuftScene({ dryness: .14 })]) {
     const original = sceneCommands(renderCanvas, input, 3);
-    for (const render of [...tuftRenderers, ...twistRenderers, ...dipRenderers]) assert.deepEqual(sceneCommands(render, input, 3), original);
+    for (const render of [...tuftRenderers, ...twistRenderers, ...dipRenderers, ...mixRenderers]) {
+      assert.deepEqual(sceneCommands(render, input, 3), original);
+    }
   }
 });
 

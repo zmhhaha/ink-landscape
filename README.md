@@ -45,6 +45,27 @@ renderCanvas(context, scene, { time: 0, paperTexture: .04 });
 
 两个文档可以保留相同的局部默认 ID。`composeInkScene()` 用调用者提供的唯一命名空间区分实例，保留各笔的种子、原坐标和绝对时间；同一内容可用不同命名空间重复叠画。组合后的场景仍是可序列化、可继续编辑的普通数据。
 
+## 画法与整画复绘
+
+省略 `profile` 等同 `'classic'`，不会自动改画旧稿。`renderCanvas`、`rasterizeInkProcess` 和 `renderInkProcess` 均可传 `profile: 'refined'`。下面接续上例，`scene` 是已生成的场景，`context` 是调用方的二维上下文。
+
+```js
+import { prepareCanvasLayers } from 'ink-landscape/canvas';
+
+const painting = prepareCanvasLayers([scene], { maxCacheBytes: 32 * 1024 * 1024 });
+const frame = { time: 8, profile: 'refined', paperTexture: .04 };
+painting.render(context, frame);
+const { cacheHit } = painting.render(context, frame);
+console.log(cacheHit, painting.cacheBytes);
+painting.clearCache();
+```
+
+- `prepareCanvasLayers` 接受非空、等尺寸的 `InkScene` 和 `InkProcess` 数组，例如 `[background, wetDocument.result, foreground]`。按数组顺序绘制，第一层提供纸底。直接叠画可给单层渲染器传 `clear: false`；整画始终替换目标画面，不接受 `clear`。
+- 准备时用 `structuredClone` 拍下快照。源稿仍可编辑，修改后重新准备；交互编辑可直接调用单层接口。准备稿使用 RGBA8 中间画布，支持浏览器 Canvas 或工作线程 OffscreenCanvas。
+- 默认最多缓存 4 帧、合计 32 MiB，按最近使用顺序淘汰。`maxCacheBytes: 0` 禁用，单帧超预算时照常画但不缓存。键含目标像素宽高、配置、绝对秒数、纸纹及湿墨网格 `cellSize`（默认 2）。`cacheBytes` 只计保留的帧像素，不含源稿、临时画布或宿主开销。
+- 修订画法对普通宽枯笔调整飞白，对短扁锋调整接触，对宽中锋受控笔组合受力、聚散和供墨。侧锋与细受控笔沿用原处理。墨层仅在 `wetModel: 'settling-v1'` 下启用交融、吸附和重叠显示调整；`density` 仍是实际沉积，显示使用 `displayDensity ?? density`。单层网格不超过 262144 格。
+- 章节样例：[整画对照](examples/landscape-profile.html)与[十二项分验](examples/refine.html)。骨线、选角、调锋区间和主次关系仍需显式创作，不根据笔画 ID 自动套用。
+
 ## 接口分层
 
 | 子入口 | 主要能力 | 说明 |
@@ -55,7 +76,7 @@ renderCanvas(context, scene, { time: 0, paperTexture: .04 });
 | `ink-landscape/subjects` | 树石鸟、枝干木结、植被和块石结构 | [复合源](docs/subject-macros.md) · [块石](docs/rock-form.md) |
 | `ink-landscape/ink` | 墨层、清水事件及纯数据密度计算 | [墨层](docs/ink-process.md) · [清水](docs/water-process.md) |
 | `ink-landscape/ink-canvas` | `renderInkProcess` | 墨层程序的 Canvas 2D 绘制 |
-| `ink-landscape/canvas` | `renderCanvas` | 普通 `InkScene` 的 Canvas 2D 绘制 |
+| `ink-landscape/canvas` | `renderCanvas`、`prepareCanvasLayers` | 场景绘制、混合图层快照和有界复绘 |
 | `ink-landscape/learning` | 技法目录、阅读证据与研究索引 | [学习总册](docs/learning/README.md)，按需导入 |
 
 `builder.cun()` 在区域内生成 `pima / axe`；`createCunDocument()` 执行调用者组织的九类显式皴笔。两者共享稳定技法 ID，能力集合分别声明；选择名称不会自动推断山体或获得传统画法认可。
@@ -64,7 +85,7 @@ renderCanvas(context, scene, { time: 0, paperTexture: .04 });
 
 - 几何、笔路和配方可脱离浏览器生成、保存与修改；返回数据拥有独立副本并冻结。
 - `time`、`start`、`duration` 使用绝对秒数。像素对照还需固定画布、渲染版本与浏览器后端；不承诺跨浏览器逐像素一致。
-- `composeInkScene()` 接受普通场景、笔迹及其文档结果。墨层 `InkProcess` 使用单独的墨层接口与渲染器。
+- `composeInkScene()` 接受普通场景、笔迹及其文档结果。墨层 `InkProcess` 可单独绘制或作为整画的一层，不混入普通笔迹数组。
 - Canvas 2D 是当前后端；Shader 尚未实现。纸笔和水墨表现是程序近似。
 
 ## 开发与验证

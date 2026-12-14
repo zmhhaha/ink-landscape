@@ -3,7 +3,7 @@ import type { BrushProgramOptions } from './brush-document.js';
 import { sampleBrushContact } from './brush-contact.js';
 import type { BrushContactSample } from './brush-contact.js';
 import { createInkScene } from './core.js';
-import type { InkPoint, StrokeMark, Vec2 } from './types.js';
+import type { InkPoint, RenderProfile, StrokeMark, Vec2 } from './types.js';
 import { accumulateEdge, getFractalNoise2D } from './natural.js';
 
 /** Stroke time belongs to its layer; pigment colour belongs to the process. */
@@ -90,6 +90,8 @@ export interface InkProcessDocumentPatch {
 }
 
 export interface InkProcessRasterOptions {
+  /** Refined combines paper contact, uptake and wet overlap on settling-v1. */
+  readonly profile?: RenderProfile;
   /** Omitted includes all layers; negative finite time is a blank prelude. */
   readonly time?: number;
   /** Scene units per raster cell; default 2, at most 262144 cells. */
@@ -104,6 +106,8 @@ export interface InkPigmentFrame {
   readonly cellSize: number;
   /** Optical depth; transmittance is exp(-density). Owned by this frame. */
   readonly density: Float32Array;
+  /** Optional optical response for overlapping wet deposits. Use density for pigment accounting. */
+  readonly displayDensity?: Float32Array;
   readonly activeLayers: number;
   /** Number of layer events with a nonempty, still-wet interaction region. */
   readonly interactions: number;
@@ -483,8 +487,7 @@ function prepareMasks(process: InkProcess, columns: number, rows: number, cellSi
     && process.layers.slice(0, index).some(earlier => earlier.water > 0 && earlier.dryAfter > layer.at - earlier.at));
   const paper = needsWetMaps || process.wetModel ? paperField(process.seed, columns, rows, cellSize, process.wetModel)
     : { uptake: new Float32Array(0), horizontal: new Float32Array(0), vertical: new Float32Array(0) };
-  const radius = Math.max(1, Math.min(8, Math.ceil(7 / cellSize)));
-  const wetLayers = needsWetMaps ? layers.map(layer => spread(layer, columns, rows, radius, paper)) : [];
+  const wetLayers = needsWetMaps ? layers.map(layer => spread(layer, columns, rows, cellSize, paper)) : [];
   const masks = { columns, rows, layers, wetLayers, paper };
   if (immutable) {
     let scales = maskCache.get(process);
@@ -513,7 +516,8 @@ function paperField(seed: number, columns: number, rows: number, cellSize: numbe
   return { uptake, horizontal, vertical };
 }
 
-function spread(mask: Float32Array, columns: number, rows: number, radius: number, paper: PaperField): Float32Array {
+function spread(mask: Float32Array, columns: number, rows: number, cellSize: number, paper: PaperField): Float32Array {
+  const radius = Math.max(1, Math.min(8, Math.ceil(7 / cellSize)));
   const result = new Float32Array(mask.length);
   const stencil: { dx: number; dy: number; weight: number }[] = [];
   for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
@@ -644,11 +648,13 @@ function depositAtFront(density: Float32Array, mobility: Float32Array, front: Fl
 
 /** Conservative, bounded event transport along the local wet-field falloff. */
 function carryToWetFront(pigment: Float32Array, mobility: Float32Array, front: Float32Array,
-  columns: number, rows: number, cellSize: number, paper: PaperField, seed: number): void {
+  columns: number, rows: number, cellSize: number, paper: PaperField, seed: number, wicking: boolean): void {
   const targets = new Int32Array(pigment.length); targets.fill(-1);
   const release = new Float32Array(pigment.length);
   const gradientReach = Math.max(1, Math.min(8, Math.round(5 / cellSize)));
   const reach = Math.max(2, Math.min(24, Math.round(14 / cellSize)));
+  const trail = wicking ? new Int32Array(reach) : undefined;
+  const change = new Float64Array(pigment.length);
   const at = (x: number, y: number): number => front[Math.max(0, Math.min(rows - 1, y)) * columns + Math.max(0, Math.min(columns - 1, x))]!;
   for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) {
     const i = y * columns + x, wet = front[i]!;
@@ -665,12 +671,16 @@ function carryToWetFront(pigment: Float32Array, mobility: Float32Array, front: F
     const magnitude = Math.hypot(dx, dy);
     if (magnitude < 1e-8) continue;
     dx /= magnitude; dy /= magnitude;
-    let target = -1;
+    let target = -1, count = 0, capacity = 0;
     for (let step = 1; step <= reach; step++) {
       const tx = Math.round(x + dx * step), ty = Math.round(y + dy * step);
       if (tx < 0 || tx >= columns || ty < 0 || ty >= rows) break;
       const next = ty * columns + tx;
       if (mobility[next]! <= 0 || front[next]! <= 0) break;
+      if (trail && next !== target) {
+        trail[count++] = next;
+        capacity += .25 + paper.uptake[next]!;
+      }
       target = next;
       if (front[next]! < wet * (.3 + paper.uptake[next]! * .25)) break;
     }
@@ -678,9 +688,23 @@ function carryToWetFront(pigment: Float32Array, mobility: Float32Array, front: F
       targets[i] = target;
       const segment = clamp((.26 + field * 1.4 + (paper.uptake[target]! - .5) * .4) / .45);
       release[i] = .68 * Math.sqrt(clamp(front[i]!)) * (.65 + paper.uptake[target]! * .35) * segment;
+      if (trail && capacity > 0) {
+        // A single conservative pass distributes the load along the wet route,
+        // rather than concentrating every donor at its last reachable cell.
+        const amount = pigment[i]! * release[i]!;
+        change[i] = change[i]! - amount;
+        change[target] = change[target]! + amount * .3;
+        for (let j = 0; j < count; j++) {
+          const recipient = trail[j]!;
+          change[recipient] = change[recipient]! + amount * .7 * (.25 + paper.uptake[recipient]!) / capacity;
+        }
+      }
     }
   }
-  const change = new Float64Array(pigment.length);
+  if (trail) {
+    for (let i = 0; i < pigment.length; i++) pigment[i] = pigment[i]! + change[i]!;
+    return;
+  }
   for (let step = 0; step < 2; step++) {
     change.fill(0);
     for (let i = 0; i < pigment.length; i++) {
@@ -693,10 +717,67 @@ function carryToWetFront(pigment: Float32Array, mobility: Float32Array, front: F
   }
 }
 
+/** A single layer can wick into nearby paper before a second wet stroke arrives. */
+function wickIntoPaper(moving: Float32Array, bound: Float32Array, wet: Float32Array, water: number,
+  masks: Masks, cellSize: number): void {
+  const { columns, rows, paper } = masks;
+  const initial = moving.slice(), mobility = new Float32Array(moving.length);
+  const reach = Math.max(1, Math.min(8, Math.ceil(6 / cellSize)));
+  for (let i = 0; i < wet.length; i++) {
+    if (wet[i] === 0) continue;
+    // Only feed a nearby opening. Keep the fibre texture of a covered interior intact.
+    const x = i % columns, y = Math.floor(i / columns);
+    let exposure = moving[i] === 0 ? 1 : 0;
+    for (let d = 1; exposure === 0 && d <= reach; d++) {
+      if ((x >= d && moving[i - d] === 0) || (x + d < columns && moving[i + d] === 0)
+        || (y >= d && moving[i - d * columns] === 0) || (y + d < rows && moving[i + d * columns] === 0)) {
+        exposure = (reach + 1 - d) / reach;
+      }
+    }
+    mobility[i] = exposure * water * Math.sqrt(wet[i]!) * (.25 + .75 * paper.uptake[i]!);
+  }
+  // Neighbour flux travels one cell per step; diffusion distance scales as sqrt(steps).
+  const steps = Math.max(1, Math.min(64, Math.round(48 / (cellSize * cellSize))));
+  exchange(moving, mobility, columns, rows, steps, paper);
+  for (let i = 0; i < moving.length; i++) {
+    const received = Math.max(0, moving[i]! - initial[i]!);
+    const trapped = received * (.2 + .6 * paper.uptake[i]!);
+    moving[i] = moving[i]! - trapped;
+    bound[i] = bound[i]! + trapped;
+  }
+}
+
+type StudyFrame = InkPigmentFrame & { displayDensity?: Float32Array };
+type WetRefinement = 'mixing' | 'uptake' | 'depth';
+type PaperMode = boolean | 'wet-response' | 'refined' | WetRefinement;
+
+// A small transverse exchange on fresh contact only. Empty fibre gaps and
+// settled pigment are barriers, not targets for a screen-space blur.
+function bridgeFibres(moving: Float32Array, water: number, masks: Masks, cellSize: number): void {
+  const { columns, rows, paper } = masks;
+  const mobility = moving.map(value => value > 0 ? water : 0);
+  exchange(moving, mobility, columns, rows, Math.max(1, Math.min(18, Math.round(6 / cellSize ** 2))), paper);
+}
+
+// Soft minimum of the two deposits and the excess over the pale-ink threshold.
+// Each layer's marginal reduction is below one, even at equal concentrations.
+function wetDisplayDensity(total: number, a: number, b: number): number {
+  if (total <= 1 || a <= 0 || b <= 0) return total;
+  const shared = 1 / Math.hypot(1 / a, 1 / b, 1 / (total - 1));
+  return total - .9 * shared * shared / (shared + .2);
+}
+
 /** The selected model binds pigment at authored events; bound pigment never re-enters exchange. */
-function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: number, cellSize: number): InkPigmentFrame {
+function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: number, cellSize: number,
+  wicking: PaperMode): StudyFrame {
   const { columns, rows, paper } = masks, size = columns * rows;
+  // The default mask cache omits wet maps when no layers interact. Never write
+  // the extra single-layer supports back to that shared cache.
+  const wetLayers = wicking && !masks.wetLayers.length
+    ? masks.layers.slice(0, activeLayers).map(layer => spread(layer, columns, rows, cellSize, paper))
+    : masks.wetLayers;
   const mobile: Float32Array[] = [], settled: Float32Array[] = [];
+  let wetOverlap: Float32Array | undefined;
   let interactions = 0, previousAt = 0;
   const frontAt = (front: Float32Array, x: number, y: number): number =>
     front[Math.max(0, Math.min(rows - 1, y)) * columns + Math.max(0, Math.min(columns - 1, x))]!;
@@ -723,6 +804,10 @@ function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: numb
       const release = layer.dryAfter > 0 ? layer.water * (.76 - paper.uptake[i]! * .22) : 0;
       moving[i] = amount * release; bound[i] = amount - moving[i]!;
     }
+    if (wicking && layer.water > 0 && layer.dryAfter > 0 && layer.concentration > 0) {
+      if (wicking === 'mixing' || wicking === 'refined') bridgeFibres(moving, layer.water, masks, cellSize);
+      wickIntoPaper(moving, bound, wetLayers[index]!, layer.water, masks, cellSize);
+    }
     mobile.push(moving); settled.push(bound);
     if (layer.mode !== 'wet-mix' || layer.water === 0) continue;
     const previousWater = new Float32Array(size), contributors = [index];
@@ -730,27 +815,38 @@ function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: numb
       const source = process.layers[earlier]!;
       if (source.water === 0 || source.dryAfter === 0 || layer.at - source.at >= source.dryAfter) continue;
       const remaining = source.water * (1 - (layer.at - source.at) / source.dryAfter);
-      const wet = masks.wetLayers[earlier]!;
+      const wet = wetLayers[earlier]!;
       for (let i = 0; i < size; i++) previousWater[i] = Math.max(previousWater[i]!, wet[i]! * remaining);
       contributors.push(earlier);
     }
     if (contributors.length === 1) continue;
-    const incoming = masks.wetLayers[index]!, mobility = new Float32Array(size), front = new Float32Array(size);
+    const incoming = wetLayers[index]!, mobility = new Float32Array(size), front = new Float32Array(size);
     let affected = false;
     for (let i = 0; i < size; i++) {
       const x = (i % columns + .5) * cellSize, y = (Math.floor(i / columns) + .5) * cellSize;
       const field = getFractalNoise2D(x / 29 + 17.3, y / 23 + 9.7, process.seed ^ hashText(layer.id), 4);
       const irregular = clamp(.58 + field * .65);
       mobility[i] = Math.min(previousWater[i]!, incoming[i]! * layer.water) * irregular;
+      if (wicking === 'uptake' || wicking === 'refined') {
+        // Fresh saturated fibres keep more pigment in motion. Partially dry,
+        // porous crossings trap it sooner, before it can pile up on the front.
+        const saturation = previousWater[i]!;
+        const uptake = paper.uptake[i]! * (1 - saturation) * Math.sqrt(mobility[i]!);
+        const trapped = moving[i]! * uptake;
+        moving[i] = moving[i]! - trapped;
+        bound[i] = bound[i]! + trapped;
+        mobility[i] = clamp(mobility[i]! * (.48 + 1.65 * saturation));
+      }
       front[i] = Math.min(previousWater[i]!, incoming[i]! * layer.water);
       if (mobility[i]! > 0) affected = true;
     }
     if (!affected) continue;
+    if (wicking === 'wet-response' && activeLayers === 2 && layer.dryAfter > 0) wetOverlap = mobility;
     const steps = Math.max(8, Math.min(64, Math.round(64 / cellSize)));
     for (const contributor of contributors) {
       if (process.layers[contributor]!.concentration === 0) continue;
       const pigment = mobile[contributor]!;
-      carryToWetFront(pigment, mobility, front, columns, rows, cellSize, paper, process.seed ^ hashText(layer.id));
+      carryToWetFront(pigment, mobility, front, columns, rows, cellSize, paper, process.seed ^ hashText(layer.id), !!wicking);
       exchange(pigment, mobility, columns, rows, steps, paper);
       depositAtFront(pigment, mobility, front, columns, rows, cellSize, paper,
         process.seed ^ hashText(layer.id), layer.marks);
@@ -774,7 +870,7 @@ function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: numb
   for (let index = 0; index < activeLayers; index++) {
     const source = process.layers[index]!;
     const remaining = source.dryAfter > 0 ? source.water * (1 - clamp((previousAt - source.at) / source.dryAfter)) : 0;
-    const wet = masks.wetLayers[index] ?? masks.layers[index]!;
+    const wet = wetLayers[index] ?? masks.layers[index]!;
     for (let i = 0; i < size; i++) {
       mobileDensity[i] = mobileDensity[i]! + mobile[index]![i]!;
       settledDensity[i] = settledDensity[i]! + settled[index]![i]!;
@@ -782,8 +878,48 @@ function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: numb
     }
   }
   for (let i = 0; i < size; i++) density[i] = mobileDensity[i]! + settledDensity[i]!;
-  return { width: process.width, height: process.height, columns, rows, cellSize,
+  const frame: StudyFrame = { width: process.width, height: process.height, columns, rows, cellSize,
     density, activeLayers, interactions, mobileDensity, settledDensity, wetness };
+  if ((wicking === 'depth' || wicking === 'refined') && interactions > 0) {
+    // Account for each incoming deposit once, against only still-wet earlier
+    // contributors at this cell. A later dry glaze keeps its own full depth.
+    frame.displayDensity = density.slice();
+    // The per-layer arrays are private scratch after the frame totals above.
+    const visible = settled;
+    for (let k = 0; k < activeLayers; k++) {
+      for (let i = 0; i < size; i++) visible[k]![i] = visible[k]![i]! + mobile[k]![i]!;
+    }
+    const previous = mobile[0]!;
+    for (let k = 1; k < activeLayers; k++) {
+      const layer = process.layers[k]!;
+      if (layer.mode !== 'wet-mix' || !layer.water || !layer.dryAfter || !layer.concentration) continue;
+      previous.fill(0);
+      for (let j = 0; j < k; j++) {
+        const source = process.layers[j]!;
+        if (!source.water || layer.at - source.at >= source.dryAfter || !source.concentration) continue;
+        for (let i = 0; i < size; i++) {
+          if (wetLayers[j]![i]! > 0) previous[i] = previous[i]! + visible[j]![i]!;
+        }
+      }
+      for (let i = 0; i < size; i++) {
+        if (wetLayers[k]![i]! <= 0 || previous[i]! <= 0) continue;
+        const a = previous[i]!, b = visible[k]![i]!, total = a + b;
+        const shared = total - wetDisplayDensity(total, a, b);
+        visible[k]![i] = b - shared;
+        frame.displayDensity[i] = frame.displayDensity[i]! - shared;
+      }
+    }
+  }
+  if (wetOverlap) {
+    // Preserve the physical density arrays; the optical response is display-only.
+    frame.displayDensity = density.slice();
+    for (let i = 0; i < size; i++) {
+      if (wetOverlap[i]! <= 0) continue;
+      frame.displayDensity[i] = wetDisplayDensity(density[i]!,
+        mobile[0]![i]! + settled[0]![i]!, mobile[1]![i]! + settled[1]![i]!);
+    }
+  }
+  return frame;
 }
 
 /**
@@ -792,14 +928,40 @@ function rasterizeSettling(process: InkProcess, masks: Masks, activeLayers: numb
  * a paper-fibre fluid solver nor continuous drying or natural writing animation.
  */
 export function rasterizeInkProcess(process: InkProcess, options: InkProcessRasterOptions = {}): InkPigmentFrame {
-  fields(options, new Set(['time', 'cellSize']), 'ink raster option');
+  return rasterize(process, options, options?.profile === 'refined' ? 'refined' : false);
+}
+
+/** @internal Isolated paper-uptake comparison on settling-v1 sources. */
+export function rasterizePaperStudy(process: InkProcess, options: InkProcessRasterOptions = {}): InkPigmentFrame {
+  return rasterize(process, options, true);
+}
+
+/** @internal Two wet deposits share optical coverage without losing pigment. */
+export function rasterizeWetResponseStudy(process: InkProcess, options: InkProcessRasterOptions = {}):
+  InkPigmentFrame & { displayDensity: Float32Array } {
+  const frame = rasterize(process, options, 'wet-response');
+  return { ...frame, displayDensity: frame.displayDensity ?? frame.density.slice() };
+}
+
+/** @internal Isolated changes to the paper experiment. No public raster/cache changes. */
+export function rasterizeRefinedWet(process: InkProcess, options: InkProcessRasterOptions, mode: WetRefinement): StudyFrame {
+  if (mode !== 'mixing' && mode !== 'uptake' && mode !== 'depth') throw new RangeError('Unknown wet refinement');
+  return rasterize(process, options, mode);
+}
+
+function rasterize(process: InkProcess, options: InkProcessRasterOptions, wicking: PaperMode): StudyFrame {
+  fields(options, new Set(['time', 'cellSize', 'profile']), 'ink raster option');
+  if (options.profile !== undefined && options.profile !== 'classic' && options.profile !== 'refined') {
+    throw new RangeError('Invalid render profile');
+  }
   if (options.time !== undefined) finite(options.time, 'time');
   const cellSize = positive(options.cellSize ?? 2, 'cellSize'), immutable = validateProcess(process);
   const columns = Math.max(1, Math.ceil(process.width / cellSize)), rows = Math.max(1, Math.ceil(process.height / cellSize));
   if (!Number.isSafeInteger(columns * rows) || columns * rows > MAX_CELLS) throw new RangeError('Ink raster supports at most 262144 cells; increase cellSize');
-  const masks = prepareMasks(process, columns, rows, cellSize, immutable), density = new Float32Array(columns * rows);
+  const masks = prepareMasks(process, columns, rows, cellSize, immutable);
   const activeLayers = process.layers.filter(layer => options.time === undefined || layer.at <= options.time).length;
-  if (process.wetModel === 'settling-v1') return rasterizeSettling(process, masks, activeLayers, cellSize);
+  if (process.wetModel === 'settling-v1') return rasterizeSettling(process, masks, activeLayers, cellSize, wicking);
+  const density = new Float32Array(columns * rows);
   // Keep pigment attribution after each exchange. A contribution stops moving
   // when its own authored wet window closes, even if later water touches it.
   const contributions: Float32Array[] = [];

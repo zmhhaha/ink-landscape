@@ -96,11 +96,23 @@ console.log(JSON.stringify({ specifier: process.argv[2], exports: Object.keys(ap
   const source = entries.map(([name], index) => `import * as api${index} from '${'ink-landscape' + (name === '.' ? '' : name.slice(1))}';\nvoid api${index};`).join('\n');
   await writeFile(join(consumer, 'usage.ts'), source + `
 import { createInkScene, composeInkScene, type InkScene } from 'ink-landscape/core';
-import { renderCanvas } from 'ink-landscape/canvas';
+import { renderCanvas, prepareCanvasLayers, type CanvasLayer, type RenderProfile } from 'ink-landscape/canvas';
+import { renderInkProcess, type InkProcessRenderOptions } from 'ink-landscape/ink-canvas';
+import { rasterizeInkProcess, type InkProcess } from 'ink-landscape/ink';
 import { createBrushDocument } from 'ink-landscape/brush';
 const brush = createBrushDocument([{ x: 0, y: 0 }, { x: 10, y: 10 }]);
 const scene: InkScene = composeInkScene([{ namespace: 'brush', source: brush }], { width: 100, height: 100 });
 const renderer: typeof renderCanvas = renderCanvas;
+declare const ctx: CanvasRenderingContext2D, wet: InkProcess;
+const profile: RenderProfile = 'refined';
+const layers: readonly CanvasLayer[] = [scene, wet];
+const prepared = prepareCanvasLayers(layers, { maxCacheBytes: 1000000 });
+const hit: boolean = prepared.render(ctx, { time: 3, profile }).cacheHit;
+prepared.clearCache();
+renderer(ctx, scene, { profile });
+const options: InkProcessRenderOptions = { profile, clear: false };
+renderInkProcess(ctx, wet, options);
+void [hit, rasterizeInkProcess(wet, { profile }).displayDensity];
 void [scene, renderer, createInkScene];\n`);
   const compiler = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
   command([compiler, '--noEmit', '--strict', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',

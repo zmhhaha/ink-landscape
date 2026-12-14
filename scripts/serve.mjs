@@ -26,16 +26,19 @@ const server = createServer(async (request, response) => {
     let pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://127.0.0.1').pathname);
     if (pathname.includes('\0') || pathname.includes('\\')) throw new URIError('Invalid path');
     if (pathname === '/') pathname = '/examples/index.html';
-    const directory = pathname.startsWith('/examples/') ? 'examples' : pathname.startsWith('/dist/') ? 'dist' : undefined;
+    const painting = pathname === '/works/songwind/layers.json.gz';
+    const directory = painting ? 'works/songwind' :
+      pathname.startsWith('/examples/') ? 'examples' : pathname.startsWith('/dist/') ? 'dist' : undefined;
     if (!directory) { response.writeHead(404); response.end('Not found'); return; }
     const base = await realpath(resolve(root, directory));
     const candidate = resolve(root, `.${pathname}`);
     if (!within(base, candidate)) { response.writeHead(403); response.end('Forbidden'); return; }
     const target = await realpath(candidate);
     if (!within(base, target)) { response.writeHead(403); response.end('Forbidden'); return; }
-    const contentType = mime.get(extname(target));
+    const contentType = painting ? 'application/json; charset=utf-8' : mime.get(extname(target));
     if (!contentType || !(await stat(target)).isFile()) { response.writeHead(404); response.end('Not found'); return; }
     const body = await readFile(target);
+    if (painting) response.setHeader('Content-Encoding', 'gzip');
     response.writeHead(200, { 'Content-Type': contentType, 'Content-Length': body.length });
     response.end(request.method === 'HEAD' ? undefined : body);
   } catch (error) {

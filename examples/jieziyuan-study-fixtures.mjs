@@ -191,6 +191,10 @@ function leaves(organized, transfer) {
   return compile(transfer ? transformedGroups(groups,leafMove) : groups);
 }
 
+export function organizedRockAndLeaves(transfer) {
+  return { rock: rock(true, transfer), leaves: leaves(true, transfer) };
+}
+
 export function createJieziyuanStudies() {
   return [
     { id:'unequal-grove',title:'树法 · 三株参差与主副',

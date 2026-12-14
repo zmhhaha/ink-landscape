@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>松風溪釣 · 六项笔墨合试</title>
+  <link rel="stylesheet" href="./feibai-study.css">
+  <link rel="stylesheet" href="./integrated-landscape.css">
+  <script type="module" src="./integrated-landscape.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>松風溪釣 <small>六项笔墨合试</small></h1>
+      <form>
+        <select aria-label="左幅" name="left" disabled>
+          <option value="base">同源基线</option>
+          <option value="original">原稿回放</option>
+          <optgroup label="仅关闭一项">
+            <option value="mixing">关闭交融</option>
+            <option value="depletion">关闭耗墨</option>
+            <option value="cohesion">关闭聚散</option>
+            <option value="rebound">关闭回弹</option>
+            <option value="paper">关闭渗化</option>
+            <option value="balance">关闭让墨</option>
+          </optgroup>
+        </select>
+        <fieldset aria-label="局部">
+          <label><input type="radio" name="view" value="bank" checked>松下岸石</label>
+          <label><input type="radio" name="view" value="wet">山居湿接</label>
+        </fieldset>
+      </form>
+    </header>
+    <output role="status">读取固定笔迹</output>
+    <section aria-label="整画及局部" hidden>
+      <figure>
+        <figcaption>A · 同源基线</figcaption>
+        <canvas aria-label="对照全画"></canvas>
+        <canvas aria-label="对照局部"></canvas>
+      </figure>
+      <figure>
+        <figcaption>B · 六项联合</figcaption>
+        <canvas aria-label="联合全画"></canvas>
+        <canvas aria-label="联合局部"></canvas>
+      </figure>
+    </section>
+    <footer hidden>
+      <button type="button">逐项复核</button>
+      <table>
+        <thead><tr><th>对照</th><th>近岸差异像素</th><th>右岸差异像素</th><th>其余</th><th>最大色阶差</th><th>联合稿墨色变化</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </footer>
+  </main>
+</body>
+</html>

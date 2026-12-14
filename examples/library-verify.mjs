@@ -1,6 +1,8 @@
 import { createInkScene, composeInkScene } from '../dist/entrypoints/core.js';
 import { createBrushDocument } from '../dist/entrypoints/brush.js';
-import { renderCanvas } from '../dist/entrypoints/canvas.js';
+import { prepareCanvasLayers, renderCanvas } from '../dist/entrypoints/canvas.js';
+import { createInkProcessDocument } from '../dist/entrypoints/ink.js';
+import { renderInkProcess } from '../dist/entrypoints/ink-canvas.js';
 
 const canvas = document.querySelector('#preview'), context = canvas.getContext('2d', { willReadFrequently: true });
 const output = document.querySelector('#results'), status = document.querySelector('#status'), button = document.querySelector('#run');
@@ -40,6 +42,34 @@ async function run() {
   const checks = [];
   try {
     const inputs = scenes();
+    const wetLayer = createInkProcessDocument([{
+      id: 'test', at: 1, strokes: [{ points, options: { width: 18, dryness: .3 } }],
+    }], { width: 400, height: 240, seed: 190, wetModel: 'settling-v1' }).result;
+    const layers = [inputs.legacy, wetLayer, inputs.controlled];
+    const preview = prepareCanvasLayers(layers);
+    const read = () => context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const direct = profile => {
+      renderCanvas(context, inputs.legacy, { profile, time: 3 });
+      renderInkProcess(context, wetLayer, { profile, time: 3, clear: false });
+      renderCanvas(context, inputs.controlled, { profile, time: 3, clear: false });
+      return read();
+    };
+    const classic = direct(undefined);
+    preview.render(context, { profile: 'classic', time: 3 });
+    checks.push(result('layers: explicit classic matches default direct composition', equal(classic, read())));
+    const refined = direct('refined');
+    const settings = { profile: 'refined', time: 3 };
+    const first = preview.render(context, settings);
+    checks.push(result('layers: opt-in profile matches a distinct direct composition',
+      !first.cacheHit && equal(refined, read()) && !equal(classic, refined)));
+    preview.render(context, { ...settings, time: .5 });
+    checks.push(result('layers: absolute seek avoids a stale frame', !equal(refined, read())));
+    checks.push(result('layers: repeated frame hits and exactly replays',
+      preview.render(context, settings).cacheHit && equal(refined, read())));
+    preview.clearCache();
+    checks.push(result('layers: release and rebuild', preview.cacheBytes === 0 &&
+      !preview.render(context, settings).cacheHit && equal(refined, read())));
+    preview.clearCache();
     for (const [name, scene] of Object.entries(inputs)) {
       const frozen = capture(scene), mutable = clone(scene);
       checks.push(result(name + ': frozen and JSON pixels match', equal(frozen, capture(mutable))));

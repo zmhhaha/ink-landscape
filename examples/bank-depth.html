@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>松風溪釣 · 右岸积墨</title>
+  <link rel="stylesheet" href="./feibai-study.css">
+  <link rel="stylesheet" href="./integrated-landscape.css">
+  <script type="module" src="./bank-depth-study.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>松風溪釣 <small>右岸积墨</small></h1>
+      <form>
+        <select name="mode" aria-label="右幅" disabled>
+          <option value="calibrated">校准湿皴</option>
+          <option value="dry">原作普通笔</option>
+        </select>
+        <select name="stage" aria-label="画层" disabled></select>
+        <fieldset aria-label="取样区">
+          <label><input type="radio" name="zone" value="face" checked>石面</label>
+          <label><input type="radio" name="zone" value="moss">上沿</label>
+          <label><input type="radio" name="zone" value="slope">皴线</label>
+        </fieldset>
+      </form>
+    </header>
+    <output role="status">读取松風溪釣固定笔迹</output>
+    <section aria-label="岸石分层" hidden>
+      <figure><figcaption>A · 二轮湿皴</figcaption><canvas aria-label="二轮局部"></canvas></figure>
+      <figure><figcaption>B · 校准湿皴</figcaption><canvas aria-label="对照局部"></canvas></figure>
+    </section>
+    <footer hidden>
+      <table>
+        <thead><tr><th>累计至</th><th>A 深墨</th><th>B 深墨</th><th>A 均值</th><th>B 均值</th><th>A 标准差</th><th>B 标准差</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div>
+        <p id="changes"></p>
+        <button type="button">复核重绘</button>
+        <p id="replay" role="status"></p>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

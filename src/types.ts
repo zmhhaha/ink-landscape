@@ -136,7 +136,11 @@ export interface SceneBuilder {
   snapshot(): InkScene;
 }
 
+/** Opt into the combined brush and wet-ink refinements. The default is classic. */
+export type RenderProfile = 'classic' | 'refined';
+
 export interface RenderOptions {
+  readonly profile?: RenderProfile;
   /** Absolute seconds; omitted means every mark is complete. */
   readonly time?: number;
   readonly clear?: boolean;

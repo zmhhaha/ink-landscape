@@ -3,4 +3,4 @@ export { createInkProcessDocument, compileInkProcessRecipe, reviseInkProcessDocu
 export type * from '../ink-process.js';
 export { createWaterProcessDocument, compileWaterProcessRecipe, reviseWaterProcessDocument } from '../water-process.js';
 export type * from '../water-process.js';
-export type { InkPoint, Vec2 } from '../types.js';
+export type { InkPoint, RenderProfile, Vec2 } from '../types.js';

@@ -1,0 +1,13 @@
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#30372d;background:#eeece3;line-height:1.65}
+*{box-sizing:border-box}body{margin:0}main{max-width:1300px;margin:auto;padding:30px 24px 44px}
+h1{font-weight:500;font-size:32px;margin:.2em 0}h2{font-weight:500;margin-top:30px;font-size:22px}
+p{max-width:1000px}.eyebrow{font-size:13px;letter-spacing:.12em;color:#707966;margin-bottom:0}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:24px 0}
+button{font:inherit;border:1px solid #b8bfad;border-radius:4px;background:#f9f7ee;color:inherit;padding:7px 12px;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}#status{font-size:14px;color:#59634f}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+figure{margin:0}figcaption{margin-bottom:7px;color:#59634f;font-size:14px}
+canvas{display:block;width:100%;height:auto;background:#f5f2e9}
+.note{color:#68725e;font-size:14px}details{margin-top:30px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+footer{border-top:1px solid #cbd0bf;margin-top:34px;padding-top:12px;font-size:14px}a{color:#506947}
+@media(max-width:720px){main{padding:20px 12px}.pair{grid-template-columns:1fr}h1{font-size:27px}}

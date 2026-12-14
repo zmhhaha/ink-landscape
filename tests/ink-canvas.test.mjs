@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInkProcessDocument, renderInkProcess } from '../dist/index.js';
+import { renderPaperStudy } from '../dist/ink-canvas.js';
 
-function document() {
+function document(options = {}) {
   return createInkProcessDocument([{ id: 'one', at: 0, concentration: .5, water: .8,
     strokes: [{ points: [{ x: 10, y: 36, pressure: 0 }, { x: 35, y: 36, pressure: 1 }, { x: 80, y: 36, pressure: 0 }],
       options: { id: 'line', seed: 7, width: 24, dryness: .1 } }] }],
-  { width: 96, height: 72, background: '#f5f2e9', ink: '#20251f', seed: 11 });
+  { width: 96, height: 72, background: '#f5f2e9', ink: '#20251f', seed: 11, ...options });
 }
 
 function context() {
@@ -57,6 +58,35 @@ test('ink Canvas renderer paints opaque paper, seeks deterministically and resto
   renderInkProcess(ctx, doc.result, { time: -1, cellSize: 1 });
   assert.deepEqual(ctx.pixels, paper);
   assert.deepEqual(ctx.state, ctx.initial);
+});
+
+test('paper wicking changes a single settling stroke and isolates both image cache orders', () => {
+  const fresh = () => document({ wetModel: 'settling-v1' }).result;
+  const first = fresh(), second = fresh(), ctx = context();
+  function paint(render, process, time = 0) {
+    render(ctx, process, { time, cellSize: 1 });
+    assert.deepEqual(ctx.state, ctx.initial);
+    return ctx.pixels;
+  }
+  const baseline = paint(renderInkProcess, first);
+  const wicked = paint(renderPaperStudy, first);
+  assert.notDeepEqual(wicked, baseline);
+  assert.deepEqual(paint(renderInkProcess, first), baseline);
+  assert.deepEqual(paint(renderPaperStudy, second, 2), wicked);
+  assert.deepEqual(paint(renderInkProcess, second), baseline);
+  const paper = paint(renderPaperStudy, second, -1);
+  assert.notDeepEqual(paper, wicked);
+  assert.deepEqual(paper, paint(renderInkProcess, second, -1));
+  assert.deepEqual(paint(renderPaperStudy, second, 2), wicked);
+  assert.deepEqual(paint(renderPaperStudy, JSON.parse(JSON.stringify(second))), wicked);
+});
+
+test('paper wicking stays internal to the ink rasterizer and renderer', async () => {
+  for (const api of [await import('../dist/index.js'), await import('../dist/entrypoints/ink.js'),
+    await import('../dist/entrypoints/ink-canvas.js')]) {
+    assert.equal('renderPaperStudy' in api, false);
+    assert.equal('rasterizePaperStudy' in api, false);
+  }
 });
 
 test('ink Canvas playback observes mutable JSON edits and balances state after draw failures', () => {

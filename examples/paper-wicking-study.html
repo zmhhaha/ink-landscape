@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>宣纸吸墨与渗化 | Ink Landscape</title>
+  <link rel="stylesheet" href="./feibai-study.css">
+  <link rel="stylesheet" href="./paper-wicking-study.css">
+  <script type="module" src="./paper-wicking-study.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>宣纸吸墨与渗化 <small>单笔与湿接</small></h1>
+      <form>
+        <fieldset aria-label="笔路">
+          <label><input type="radio" name="shape" value="cross" checked>横斜</label>
+          <label><input type="radio" name="shape" value="reverse">反弧</label>
+        </fieldset>
+        <fieldset aria-label="比例">
+          <label><input type="radio" name="scale" value="1" checked>原笔</label>
+          <label><input type="radio" name="scale" value="2">交界 2×</label>
+        </fieldset>
+      </form>
+    </header>
+    <figure>
+      <figcaption><b>落墨</b><span>A · 原版沉积</span><span>B · 纸面渗墨</span></figcaption>
+      <div id="samples"></div>
+      <progress aria-label="试纸绘制进度" max="4" value="0"></progress>
+    </figure>
+    <details open>
+      <summary>像素读数</summary>
+      <table>
+        <thead><tr><th>落墨</th><th>单笔渗边</th><th>湿干差 A</th><th>湿干差 B</th><th>远区差 B</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </main>
+</body>
+</html>

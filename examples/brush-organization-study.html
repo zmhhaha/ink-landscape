@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>笔法组合 · 勾皴染点的衔接</title>
+<link rel="stylesheet" href="./brush-organization-study.css">
+<main>
+  <header>
+    <p class="eyebrow">已有笔法 · 同形对照 · 可编辑源</p>
+    <h1>让勾、皴、染、点连成山石</h1>
+    <p>固定石形、种子与画幅，比较原有组合和重新组织后的笔层：薄染连接体面，皴擦顺形，重墨集中在折口，基脚留出断续。</p>
+    <p>本轮同时调整笔路、墨色、落点和层序，研究的是组合效果。参考视频只用于观察，没有把参考图片用于绘制。</p>
+  </header>
+  <nav class="toolbar" aria-label="导出画面与源文件">
+    <button id="save-comparison" disabled>保存山石前后对照</button>
+    <button id="save-scene" disabled>保存组合画面</button>
+    <button id="save-scene-pair" disabled>保存组合前后对照</button>
+    <button id="save-source" disabled>保存全部编辑源</button>
+    <button id="verify" disabled>检查重建与重放</button>
+    <span id="status" role="status">正在绘制…</span>
+  </nav>
+  <section id="studies" aria-label="同形山石对照"></section>
+  <section id="composition" aria-label="山水中的笔法组合">
+    <h2>放入前后层次中观察</h2>
+    <p id="scene-description"></p>
+    <div id="scene-pair" class="pair"></div>
+    <p id="scene-limits" class="note"></p>
+  </section>
+  <details><summary>工程核验记录</summary><pre id="report">尚未核验</pre></details>
+  <footer>
+    <p>程序组合试作，画面改善与艺术评价由实际对照确认。固定输入和种子可重建；工程检查不代替画面判断。</p>
+    <a href="./structured-rock-study.html">原山石研究</a> · <a href="./index.html">笔墨试验台</a>
+  </footer>
+</main>
+<script type="module" src="./brush-organization-study.mjs"></script>
+</html>

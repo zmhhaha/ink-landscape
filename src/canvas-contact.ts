@@ -1,9 +1,13 @@
 import { sampleBrushContact } from './brush-contact.js';
+import { depleteBrushInk, tuftInkLoad } from './brush-depletion.js';
+import { reboundHalfWidths } from './brush-rebound.js';
+import { brokenContact, cushionPeak, feedBrushCore, seatTufts } from './refine-brush.js';
+import { cohereTuft, type BandPoint } from './tuft-cohesion.js';
+import { edgeSpread, exchangeInk } from './brush-mixing.js';
 import { projectTuft, twistFrame, twistTuft, type TwistMode } from './brush-twist.js';
 import type { BrushContactSample } from './brush-contact.js';
 import type { StrokeMark } from './types.js';
 
-interface BandPoint { x: number; y: number; nx: number; ny: number; left: number; right: number; distance: number }
 interface Band { alpha: number; points: readonly BandPoint[] }
 interface Plan { length: number; bands: readonly Band[] }
 const cache = new WeakMap<StrokeMark, Plan>();
@@ -103,7 +107,12 @@ export function releaseHalfWidths(samples: readonly BrushContactSample[], width:
 
 export type TuftLayout = 'wrapped' | 'spread' | 'joined' | 'split-return' | 'lift-together' | 'lift-staggered';
 export type DipMode = 'even' | 'positive' | 'negative';
-export type ContactStudy = 'pressure-release' | TuftLayout | TwistMode | DipMode;
+export type MixMode = 'exchange' | 'blend';
+export type IntegratedFeature = 'mixing' | 'depletion' | 'cohesion' | 'rebound';
+export type ContactStudy = 'pressure-release' | 'rebound' | 'depletion' | 'cohesion'
+  | 'cushion' | 'seat' | 'broken'
+  | TuftLayout | TwistMode | DipMode | { dip: DipMode; mixing: MixMode }
+  | { integrated: true; omit: IntegratedFeature | undefined; reserve?: 'core'; feed?: boolean; refined?: boolean };
 
 /** @internal Average (3x - x^3) / 2 across each tuft so unequal widths still balance. */
 export function dipLoad(mode: DipMode, midpoint: number, halfSpan: number): number {
@@ -161,17 +170,46 @@ export function joinedCenter(wrapped: number, edge: number, halfWidth: number, r
   return wrapped + Math.sign(wrapped) * (release * (travel + pull) - pull);
 }
 
+function blendBands(points: readonly BandPoint[], body: readonly BandPoint[], alpha: number): Band[] {
+  const spreads = points.map((p, i) => {
+    const wet = body[i]!;
+    const offset = (p.x - wet.x) * p.nx + (p.y - wet.y) * p.ny;
+    const left = wet.left - offset, right = wet.right + offset;
+    return { left: edgeSpread(p.left, left, right), right: edgeSpread(p.right, right, left) };
+  });
+  if (!spreads.some(s => s.left || s.right)) return split(points, alpha);
+  // Equal optical depth per layer preserves the fully covered core's opacity.
+  const layers = [-1, -.5, 0, .5, 1];
+  const opacity = 1 - (1 - alpha) ** (1 / layers.length);
+  return layers.flatMap(k => split(k === 0 ? points : points.map((p, i) => ({
+    ...p, left: p.left + k * spreads[i]!.left, right: p.right + k * spreads[i]!.right,
+  })), opacity));
+}
+
 function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
   // Neither experimental plans nor mutable JSON may reuse the default cache.
   const cacheable = !study && Object.isFrozen(mark) && Object.isFrozen(mark.points) && mark.points.every(Object.isFrozen)
     && !!mark.brush && Object.isFrozen(mark.brush) && Object.isFrozen(mark.brush.controls) && mark.brush.controls.every(Object.isFrozen);
   const stored = cacheable ? cache.get(mark) : undefined;
   if (stored) return stored;
-  const samples = sampleBrushContact(mark), bands: Band[] = [];
-  const widths = study === 'pressure-release' && samples.every(sample => sample.side === 0)
-    ? releaseHalfWidths(samples, mark.width) : undefined;
+  const contactSamples = sampleBrushContact(mark), bands: Band[] = [];
+  const integrated = typeof study === 'object' && 'integrated' in study && contactSamples.every(s => s.side === 0)
+    ? study : undefined;
+  const spread = study === 'pressure-release' ? releaseHalfWidths
+    : study === 'cushion' || integrated?.refined ? cushionPeak
+    : study === 'rebound' || (integrated && integrated.omit !== 'rebound') ? reboundHalfWidths : undefined;
+  const widths = spread && contactSamples.every(s => s.side === 0) ? spread(contactSamples, mark.width) : undefined;
+  // The retained belly draws on the same reservoir as the authored contact.
+  const contact = integrated && widths ? contactSamples.map((s, i) => ({ ...s, halfWidth: widths[i]! })) : contactSamples;
+  const depleting = integrated ? integrated.omit !== 'depletion'
+    : (study === 'depletion' || study === 'cohesion' || study === 'seat') && contact.every(s => s.side === 0);
+  const supplied = depleting ? depleteBrushInk(contact, mark.width, integrated?.reserve) : contact;
+  const samples = integrated?.feed ? feedBrushCore(contact, supplied) : supplied;
+  const cohesion = integrated ? integrated.omit !== 'cohesion' && samples.map(s => s.dryness > .16)
+    : depleting && (study === 'cohesion' || study === 'seat')
+      && contact.map((s, i) => s.dryness > .16 && s.inkLoad > samples[i]!.inkLoad);
   const length = samples.at(-1)!.distance;
-  const eligible = study && study !== 'pressure-release' && length > 0
+  const eligible = study && !spread && length > 0
     && samples.every(sample => sample.side === 0 && sample.dryness > .16);
   const lift = eligible && (study === 'lift-together' || study === 'lift-staggered');
   const join = lift || (eligible && (study === 'joined' || study === 'split-return'));
@@ -183,7 +221,11 @@ function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
     && samples.every(sample => sample.dryness < .76 && sample.inkLoad > 0);
   const frames = eligible && (study === 'fixed' || study === 'turn' || study === 'return')
     ? samples.map(sample => twistFrame(study, sample.distance / length)) : undefined;
-  const dip = eligible && (study === 'even' || study === 'positive' || study === 'negative') ? study : undefined;
+  const dip = eligible && typeof study === 'object' && 'dip' in study ? study.dip
+    : eligible && (study === 'even' || study === 'positive' || study === 'negative') ? study : undefined;
+  const mixSupply = integrated && integrated.omit !== 'mixing' && contact.every(s => s.dryness > .16 && s.dryness < .76);
+  const mixing = mixSupply ? 'blend'
+    : eligible && typeof study === 'object' && 'mixing' in study && samples.every(s => s.dryness < .76) ? study.mixing : undefined;
   // Material coordinates follow arc length, independently of playback time.
   // Both sides stay inside the authored contact envelope, but they do not
   // inherit the same edge. The tip trajectory and pressure data remain intact.
@@ -216,10 +258,19 @@ function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
   const weights = Array.from({ length: count }, (_, group) => .35 + hash(mark.seed, group, 701) * 1.3);
   const sum = weights.reduce((a, b) => a + b, 0);
   let before = 0;
+  const centers = weights.map(weight => {
+    const center = -1 + (before + weight * .5) / sum * 2;
+    before += weight;
+    return center;
+  });
+  const initial = dip && centers.map((u, i) => dipLoad(dip, u, weights[i]! / sum));
+  const loads = mixing && initial ? exchangeInk(weights, initial) : initial;
+  // Exchange actual main-tuft supply at each station, without a diagnostic dip or extra alpha loss.
+  const mixed = mixSupply && depleting ? samples.map((s, i) => exchangeInk(weights,
+    centers.map(u => tuftInkLoad(contactSamples[i]!.inkLoad, s.inkLoad, clamp(u, -.96, .96))))) : undefined;
   for (let fiber = 0; fiber < count * 3; fiber++) {
     const group = Math.floor(fiber / 3), branch = fiber % 3;
-    if (branch === 0 && group > 0) before += weights[group - 1]!;
-    const centerOfTuft = -1 + (before + weights[group]! * .5) / sum * 2;
+    const centerOfTuft = centers[group]!;
     const offset = clamp(centerOfTuft + (branch === 0 ? 0 : (hash(mark.seed, fiber, 702) - .5) * .19), -.96, .96);
     const breadth = branch === 0 ? weights[group]! / sum * (.76 + hash(mark.seed, group, 703) * .74)
       : (.055 + hash(mark.seed, fiber, 704) * .24) / count;
@@ -231,10 +282,15 @@ function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
       const shared = noise(mark.seed, along * .65 + phase, 710 + group);
       const local = noise(mark.seed, along * 1.7 + phase, 800 + fiber);
       const slow = noise(mark.seed, along * .27 + phase, 900 + group);
-      const contact = local * .33 + shared * .5 + slow * .17;
+      const baseContact = local * .33 + shared * .5 + slow * .17;
+      const contact = (study === 'broken' || integrated?.refined) && sample.dryness > .48
+        ? brokenContact(baseContact, sample.dryness, noise(mark.seed, along * .38 + phase, 1200 + group),
+          noise(mark.seed, along * 1.26, 1250 + fiber)) : baseContact;
       const rupture = noise(mark.seed, sample.distance / Math.max(3, mark.width * .30), 720);
       const roughSide = Math.max(0, -offset * sample.side * Math.sin(sample.angle));
-      const threshold = .025 + Math.pow(sample.dryness, 1.25) * .52 + (1 - sample.inkLoad) * .48
+      const inkLoad = branch === 0 && mixed ? mixed[index]![group]!
+        : depleting ? tuftInkLoad(contactSamples[index]!.inkLoad, sample.inkLoad, offset) : sample.inkLoad;
+      const threshold = .025 + Math.pow(sample.dryness, 1.25) * .52 + (1 - inkLoad) * .48
         + sample.dryness * clamp(.48 - rupture) * .50 + roughSide * .14;
       const amount = clamp((contact - threshold) / .19);
       const taper = amount * amount * (3 - 2 * amount);
@@ -264,7 +320,7 @@ function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
       const touching = canLift ? tuftContact(group, count, sample.distance / length, shift, splitReach,
         study === 'lift-staggered' ? branch : undefined) : 1;
       const radius = Math.max(0, Math.min(halfWidth - Math.abs(originalCenter),
-        halfWidth * breadth * (.48 + slow * 1.2) * taper * ends)) * sample.inkLoad * touching;
+        halfWidth * breadth * (.48 + slow * 1.2) * taper * ends)) * inkLoad * touching;
       const edge = noise(mark.seed, sample.distance / Math.max(1.2, mark.width * .055), 950 + fiber);
       // Wet tufts merge into the same silhouette as the body. Otherwise their
       // separate parallel strands would trace a second outline outside it.
@@ -281,8 +337,12 @@ function prepare(mark: StrokeMark, study?: ContactStudy): Plan {
     const alpha = mark.opacity * (branch === 0 ? .65 + hash(mark.seed, group, 740) * .30
       : .40 + hash(mark.seed, fiber, 741) * .46);
     // All branches carry their original group's ink, even when they wander.
-    const load = dip ? dipLoad(dip, centerOfTuft, weights[group]! / sum) : tuft?.load ?? 1;
-    bands.push(...split(points, alpha * load));
+    const load = loads?.[group] ?? tuft?.load ?? 1;
+    const gathered = cohesion ? cohereTuft(points, wetBody, cohesion, mark.width) : points;
+    const deposits = cohesion && (study === 'seat' || integrated?.refined)
+      ? seatTufts(gathered, wetBody, mark.width) : gathered;
+    bands.push(...(mixing === 'blend' && branch === 0
+      ? blendBands(deposits, wetBody, alpha * load) : split(deposits, alpha * load)));
   }
   // One wet body avoids concentric opacity shoulders. Drawing it last joins
   // the wetter tufts into a single deposit while leaving the dry gaps transparent.

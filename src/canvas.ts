@@ -9,11 +9,12 @@ import type {
 } from './types.js';
 import { sampleStrokePath } from './path.js';
 import { copyStrokeBrush } from './brush-state.js';
-import { drawContactStroke, type ContactStudy, type DipMode, type TuftLayout } from './canvas-contact.js';
+import { drawContactStroke, type ContactStudy, type DipMode, type IntegratedFeature, type MixMode, type TuftLayout } from './canvas-contact.js';
 import type { TwistMode } from './brush-twist.js';
 
 const TAU = Math.PI * 2;
 const EPSILON = 1e-8;
+const refinedContact = { integrated: true, omit: undefined, reserve: 'core', feed: true, refined: true } as const;
 
 interface PathSample extends Vec2 {
   readonly pressure: number;
@@ -34,6 +35,8 @@ interface FiberSample extends Vec2 {
   readonly ny: number;
   readonly radius: number;
 }
+
+type MossMode = 'edge' | 'tufts' | 'both';
 
 function clamp(value: number, low = 0, high = 1): number {
   return Math.max(low, Math.min(high, value));
@@ -79,6 +82,9 @@ function validatePoints(points: readonly InkPoint[], name: string, minimum: numb
 }
 
 function validate(scene: InkScene, options: RenderOptions): void {
+  if (options.profile !== undefined && options.profile !== 'classic' && options.profile !== 'refined') {
+    throw new RangeError('Unknown render profile');
+  }
   if (scene.version !== 1) throw new RangeError('Unsupported ink scene version');
   finite(scene.width, 'scene.width');
   finite(scene.height, 'scene.height');
@@ -181,11 +187,31 @@ function halfWidth(mark: StrokeMark, sample: PathSample): number {
   return mark.width * sample.pressure * support * variation * 0.5;
 }
 
+// Quadratic corner rounding is confined to each ribbon, including its end faces.
+// A zero-width tip has coincident corners and still reaches the original endpoint.
+function roundMossRibbon(ctx: CanvasRenderingContext2D, samples: readonly (BrushSample | FiberSample)[], scale: number): void {
+  const side = (sample: BrushSample | FiberSample, sign: number) => {
+    const width = ('radius' in sample ? sample.radius : sample.halfWidth) * scale * sign;
+    return { x: sample.x + sample.nx * width, y: sample.y + sample.ny * width };
+  };
+  const ring = samples.map(s => side(s, 1)).concat(samples.map(s => side(s, -1)).reverse());
+  const last = ring[ring.length - 1]!;
+  ctx.beginPath();
+  ctx.moveTo((last.x + ring[0]!.x) / 2, (last.y + ring[0]!.y) / 2);
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]!, next = ring[(i + 1) % ring.length]!;
+    ctx.quadraticCurveTo(p.x, p.y, (p.x + next.x) / 2, (p.y + next.y) / 2);
+  }
+  ctx.closePath();
+}
+
 function ribbon(
   ctx: CanvasRenderingContext2D,
   samples: readonly BrushSample[],
   scale = 1,
+  round = false,
 ): void {
+  if (round) return roundMossRibbon(ctx, samples, scale);
   ctx.beginPath();
   for (let i = 0; i < samples.length; i++) {
     const sample = samples[i]!;
@@ -206,8 +232,14 @@ function ribbon(
 function fiberRun(
   ctx: CanvasRenderingContext2D,
   samples: readonly FiberSample[],
+  round = false,
 ): void {
   if (samples.length < 2) return;
+  if (round) {
+    roundMossRibbon(ctx, samples, 1);
+    ctx.fill();
+    return;
+  }
   ctx.beginPath();
   for (let i = 0; i < samples.length; i++) {
     const sample = samples[i]!;
@@ -288,8 +320,17 @@ function retimeContacts(
   return timing;
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number, study: boolean): void {
+function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: number,
+  mode: 'feibai' | 'refined' | undefined, moss?: MossMode): void {
   const complete = sampleStroke(mark);
+  // Only soften short flat contacts. Do not round across a deliberate lift.
+  if (mode === 'refined' && mark.nib === 'flat' && mark.points.length >= 3 && mark.points.length <= 5
+    && complete.at(-1)!.distance <= mark.width * 6 && !mark.points.some((p, i) =>
+      i > 0 && i < mark.points.length - 1 && p.pressure === 0)) {
+    moss = mark.points.length === 5 ? 'both' : 'edge';
+  }
+  const round = moss === 'edge' || moss === 'both';
+  const split = moss === 'tufts' || moss === 'both';
   const samples = partialSamples(complete, progress).map(sample => ({
     ...sample, halfWidth: halfWidth(mark, sample),
     // Neighboring tufts reuse four broad contact fields rather than recomputing each one.
@@ -319,12 +360,12 @@ function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: n
         ctx.shadowColor = '#171b18';
         ctx.shadowColor = mark.ink;
         ctx.shadowBlur = Math.min(3, mark.width * 0.12) * (1 - mark.dryness);
-        ribbon(ctx, samples, 1.035);
+        ribbon(ctx, samples, 1.035, round);
         ctx.fill();
         ctx.shadowBlur = 0;
       }
       ctx.globalAlpha = base * 0.9;
-      ribbon(ctx, samples);
+      ribbon(ctx, samples, 1, round);
       ctx.fill();
     }
     const count = Math.round(clamp(mark.width * 0.45 + 6, 8, 24));
@@ -337,13 +378,16 @@ function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: n
         : 0.18 + Math.pow(hash(mark.seed, fiber, 51), 2) * 1.3) / count;
       const contactLength = Math.max(3, mark.width * (0.2 + hash(mark.seed, fiber, 82) * 0.55));
       const phase = hash(mark.seed, fiber, 83) * 19;
+      const liftAt = split ? .18 + .64 * hash(mark.seed, fiber, 311) : 0;
+      const shift = split ? (hash(mark.seed, fiber, 312) - .5) * .46 : 0;
       const group = Math.floor((offset + 1) * 2);
-      const timing = study && mark.width >= 6 && mark.dryness >= .6
+      const timing = mode && mark.width >= 6 && mark.dryness >= .6
         ? retimeContacts(mark, complete, samples, group, fiber, contactLength, phase) : undefined;
       const run: FiberSample[] = [];
       let previous: FiberSample | undefined;
       ctx.globalAlpha = mark.opacity * (0.22 + hash(mark.seed, fiber, 14) * 0.58)
         * (0.5 + mark.dryness * 0.5);
+      if (split && broad) ctx.globalAlpha *= .75;
       for (let i = 0; i < samples.length; i++) {
         const sample = samples[i]!;
         const along = sample.distance / contactLength + phase;
@@ -356,11 +400,22 @@ function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: n
         const amount = clamp((contact - threshold) / 0.22);
         const taper = amount * amount * (3 - 2 * amount);
         const drift = noise(mark.seed, along * 0.47, fiber + 17);
-        const wander = (drift - 0.5) * 0.19
+        let wander = (drift - 0.5) * 0.19
           + (shared - 0.5) * 0.12;
-        const band = sample.halfWidth * breadth * (0.35 + drift * 1.2)
+        let band = sample.halfWidth * breadth * (0.35 + drift * 1.2)
           * taper;
-        const center = clamp(offset + wander, -0.98, 0.98) * sample.halfWidth;
+        if (split) {
+          // Fine tufts leave the paper at different distances and return on
+          // a shifted track. Broader tufts keep a continuous loaded core.
+          const delta = sample.distance / length - liftAt;
+          const reach = .19 + mark.dryness * .16;
+          const u = clamp((Math.abs(delta) / reach - .24) / .76);
+          const returnWeight = u * u * (3 - 2 * u);
+          band *= broad ? .85 + .6 * returnWeight + .38 * sample.pressure : 1.28 * returnWeight;
+          wander += clamp(delta / reach, -1, 1) * shift;
+        }
+        let center = clamp(offset + wander, -0.98, 0.98) * sample.halfWidth;
+        if (split && broad) center *= 1 - .32 * sample.pressure;
         const radius = Math.max(0, Math.min(band, sample.halfWidth - Math.abs(center)));
         const point = { x: sample.x + sample.nx * center, y: sample.y + sample.ny * center,
           nx: sample.nx, ny: sample.ny, radius };
@@ -370,12 +425,12 @@ function drawStroke(ctx: CanvasRenderingContext2D, mark: StrokeMark, progress: n
           run.push(point);
         } else if (run.length > 0) {
           run.push(point);
-          fiberRun(ctx, run);
+          fiberRun(ctx, run, round);
           run.length = 0;
         }
         previous = point;
       }
-      fiberRun(ctx, run);
+      fiberRun(ctx, run, round);
     }
   } finally {
     ctx.restore();
@@ -485,6 +540,13 @@ export function renderPressureReleaseStudy(
   return paintScene(ctx, scene, options, 'pressure-release');
 }
 
+/** @internal Retained spread depends on loaded travel before the release. */
+export function renderReboundStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {},
+): RenderStats {
+  return paintScene(ctx, scene, options, 'rebound');
+}
+
 /** @internal B03 and B06: only the controlled brush's transverse tuft layout changes. */
 export function renderTuftStudy(
   ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, mode: TuftLayout,
@@ -512,10 +574,68 @@ export function renderDipStudy(
   return paintScene(ctx, scene, options, mode);
 }
 
+/** @internal Compare inter-tuft exchange with and without softer wet edges. */
+export function renderMixStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, dip: DipMode, mixing: MixMode,
+): RenderStats {
+  if (dip !== 'even' && dip !== 'positive' && dip !== 'negative') throw new RangeError('Invalid brush dip');
+  if (mixing !== 'exchange' && mixing !== 'blend') throw new RangeError('Invalid brush mixing');
+  return paintScene(ctx, scene, options, { dip, mixing });
+}
+
+/** @internal Along-stroke supply, independent of transverse mixing. */
+export function renderDepletionStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {},
+): RenderStats {
+  return paintScene(ctx, scene, options, 'depletion');
+}
+
+/** @internal Compare local tuft contact against the same depleted brush. */
+export function renderCohesionStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {},
+): RenderStats {
+  return paintScene(ctx, scene, options, 'cohesion');
+}
+
+/** @internal Compare a combined center-brush deposit with any one feature omitted. */
+export function renderIntegratedStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {}, omit?: IntegratedFeature,
+): RenderStats {
+  if (omit !== undefined && !['mixing', 'depletion', 'cohesion', 'rebound'].includes(omit)) {
+    throw new RangeError('Invalid integrated brush omission');
+  }
+  return paintScene(ctx, scene, options, { integrated: true, omit });
+}
+
+/** @internal Keep the combined brush, changing only its depleted reservoir. */
+export function renderCoreReserveStudy(ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions = {}): RenderStats {
+  return paintScene(ctx, scene, options, { integrated: true, omit: undefined, reserve: 'core' });
+}
+
+/** @internal Single-factor comparisons against the earlier contact experiments. */
+export function renderRefinedBrushStudy(ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions,
+  mode: 'cushion' | 'seat' | 'broken' | 'feed'): RenderStats {
+  if (!['cushion', 'seat', 'broken', 'feed'].includes(mode)) throw new RangeError('Invalid brush refinement');
+  return paintScene(ctx, scene, options, mode === 'feed'
+    ? { integrated: true, omit: undefined, reserve: 'core', feed: true } : mode);
+}
+
+/** @internal Local comparison for the five-point flat moss studies only. */
+export function renderMossContactStudy(
+  ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, mode: MossMode,
+): RenderStats {
+  if (mode !== 'edge' && mode !== 'tufts' && mode !== 'both') throw new RangeError('Invalid moss contact mode');
+  return paintScene(ctx, scene, options, undefined, mode);
+}
+
 function paintScene(
   ctx: CanvasRenderingContext2D, scene: InkScene, options: RenderOptions, study?: 'feibai' | ContactStudy,
+  moss?: MossMode,
 ): RenderStats {
   validate(scene, options);
+  const refined = options.profile === 'refined' && !study && !moss;
+  const ordinary = refined ? 'refined' : study === 'feibai' ? 'feibai' : undefined;
+  const controlled = study === 'feibai' ? undefined : study;
   const time = options.time ?? Infinity;
   let strokeCount = 0;
   let washCount = 0;
@@ -542,8 +662,12 @@ function paintScene(
       if (progress <= 0 || mark.opacity <= 0) continue;
       ctx.globalAlpha = 1;
       if (mark.kind === 'stroke') {
-        if (mark.brush) drawContactStroke(ctx, mark, progress, study === 'feibai' ? undefined : study);
-        else drawStroke(ctx, mark, progress, study === 'feibai');
+        if (mark.brush) {
+          // Fine outlines and authored side work keep their original supply.
+          const useProfile = refined && mark.width >= 6 && !mark.brush.controls.some(c => c.side);
+          drawContactStroke(ctx, mark, progress, useProfile ? refinedContact : controlled);
+        } else drawStroke(ctx, mark, progress, ordinary,
+          moss && mark.nib === 'flat' && mark.points.length === 5 ? moss : undefined);
         strokeCount++;
       } else {
         drawWash(ctx, mark, progress);

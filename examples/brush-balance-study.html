@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>皴擦与点叶 | Ink Landscape</title>
+  <link rel="stylesheet" href="./feibai-study.css">
+  <link rel="stylesheet" href="./brush-balance-study.css">
+  <script type="module" src="./brush-balance-study.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>皴擦与点叶 <small>枝石相接</small></h1>
+      <form>
+        <fieldset aria-label="骨线">
+          <label><input type="radio" name="shape" value="first" checked>左树右石</label>
+          <label><input type="radio" name="shape" value="transfer">右树左石</label>
+        </fieldset>
+        <fieldset aria-label="图层">
+          <label><input type="radio" name="layer" value="both" checked>合图</label>
+          <label><input type="radio" name="layer" value="stone">皴擦</label>
+          <label><input type="radio" name="layer" value="leaves">点叶</label>
+        </fieldset>
+        <label><input type="checkbox" name="band">露枝带</label>
+      </form>
+    </header>
+    <section aria-label="同笔路对照">
+      <figure>
+        <figcaption>A · 原稿</figcaption>
+        <canvas aria-label="原稿全图"></canvas>
+        <canvas aria-label="原稿交界放大三倍"></canvas>
+      </figure>
+      <figure>
+        <figcaption>B · 让墨</figcaption>
+        <canvas aria-label="让墨全图"></canvas>
+        <canvas aria-label="让墨交界放大三倍"></canvas>
+      </figure>
+    </section>
+    <details open>
+      <summary>墨色读数</summary>
+      <table>
+        <thead><tr><th>图层</th><th>带内 A</th><th>带内 B</th><th>带内变化</th><th>带外变化</th><th>全图变化</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </main>
+</body>
+</html>
