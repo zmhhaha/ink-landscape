@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>临徐悲鸿《奔马》</title>
+<style>
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #f9f2e2; }
+  canvas { display: block; width: min(100vw, calc(100dvh * 4 / 3)); height: auto; }
+</style>
+<canvas width="3200" height="2400" aria-label="临徐悲鸿《奔马》"></canvas>
+<script type="module">
+import { renderCanvas } from './dist/canvas.js'
+import { createInkScene, createRandom } from './dist/core.js'
+import { sampleStrokePath } from './dist/path.js'
+import { paint, render } from './gallop.mjs'
+
+const lib = { createInkScene, createRandom, sampleStrokePath, renderCanvas }
+const params = new URLSearchParams(location.search)
+const rebuild = params.has('source')
+const canvas = document.querySelector('canvas')
+
+async function loadLayers() {
+  if (rebuild) return paint(lib)
+  const response = await fetch('./layers.json')
+  if (!response.ok) throw new Error('无法读取固定笔迹')
+  return response.json()
+}
+
+try {
+  const layers = await loadLayers()
+  render(canvas.getContext('2d', { willReadFrequently: true }), lib, layers, { texture: !params.has('plain') })
+  const count = layers.reduce((total, [, scene]) => total + scene.marks.length, 0)
+  document.title += ' / ' + (rebuild ? '源码' : '笔迹') + ' / ' + count
+} catch (error) {
+  canvas.replaceWith(document.createTextNode(error.message))
+  throw error
+}
+</script>
+</html>

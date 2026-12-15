@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>碧海潮生</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f2e8; }
+  canvas { display: block; width: min(100vw, calc(100vh * 5 / 3)); height: auto; }
+</style>
+<canvas aria-label="碧海潮生"></canvas>
+<script type="module">
+import { renderCanvas } from './dist/canvas.js'
+import { createInkScene, createRandom } from './dist/core.js'
+import { getFractalNoise2D } from './dist/natural.js'
+import { width, height, paint, paperTooth } from './tide.mjs'
+
+const params = new URLSearchParams(location.search)
+const rebuild = params.has('source')
+const texture = !params.has('plain')
+const canvas = document.querySelector('canvas')
+canvas.width = width * 2
+canvas.height = height * 2
+const ctx = canvas.getContext('2d', { willReadFrequently: true })
+
+async function loadLayers() {
+  if (rebuild) return paint({ createInkScene, createRandom, getFractalNoise2D })
+  const response = await fetch('./layers.json')
+  if (!response.ok) throw new Error('Cannot load the archived layers')
+  return response.json()
+}
+
+try {
+  const layers = await loadLayers()
+  let count = 0
+  for (const [index, [, scene]] of layers.entries()) {
+    renderCanvas(ctx, scene, { profile: 'classic', time: 8, clear: index === 0, paperTexture: texture ? .025 : 0 })
+    count += scene.marks.length
+  }
+  if (texture) paperTooth(ctx, { createRandom })
+  document.title = '碧海潮生 / ' + (rebuild ? '源码' : '笔迹') + ' / ' + count
+} catch (error) {
+  canvas.replaceWith(document.createTextNode(error.message))
+  throw error
+}
+</script>
+</html>

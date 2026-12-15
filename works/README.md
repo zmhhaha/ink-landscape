@@ -1,12 +1,24 @@
 # 作品集
 
-这里保存值得长期保留的原创成画和可复现的绘画源。每件作品独立成目录，既能打开原画，也能用同一份笔迹比较不同版本的笔墨表现。作品不作为库运行时依赖，不随 npm 包分发。
+这里保存值得长期保留的原创成画、临摹习作和可复现的绘画源。每件作品独立成目录，既能打开原画，也能用同一份笔迹比较不同版本的笔墨表现。作品不作为库运行时依赖，不随 npm 包分发。
 
 ## [松風溪釣](songwind/README.md)
 
 2026-12-13 · 3240 × 2160 · 11 层 · [原画](songwind/songwind.png) · [源码](songwind/songwind.mjs) · [固定笔迹](songwind/layers.json.gz)
 
 [![松風溪釣](songwind/preview.png)](songwind/songwind.png)
+
+## [碧海潮生](jade-tide/README.md)
+
+2026-12-15 · 3600 × 2160 · 16 层 · [原画](jade-tide/jade-tide.png) · [源码](jade-tide/tide.mjs) · [固定笔迹](jade-tide/layers.json.gz)
+
+[![碧海潮生](jade-tide/preview.png)](jade-tide/jade-tide.png)
+
+## [临徐悲鸿《奔马》](xu-gallop/README.md)
+
+2026-12-15 · 3200 × 2400 · 10 层 · [临摹稿](xu-gallop/gallop.png) · [源码](xu-gallop/gallop.mjs) · [固定笔迹](xu-gallop/layers.json.gz)
+
+[![临徐悲鸿《奔马》](xu-gallop/preview.png)](xu-gallop/gallop.png)
 
 ## 后续收录
 
