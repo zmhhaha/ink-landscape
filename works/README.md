@@ -20,6 +20,12 @@
 
 [![临徐悲鸿《奔马》](xu-gallop/preview.png)](xu-gallop/gallop.png)
 
+## [临朱耷《枯木寒鸦图》](cold-crows/README.md)
+
+2026-12-26 · 2190 × 4195 · 17 层 · [临摹稿](cold-crows/cold-crows.png) · [源码](cold-crows/crows.mjs) · [固定笔迹](cold-crows/layers.json.gz)
+
+[![临朱耷《枯木寒鸦图》](cold-crows/preview.png)](cold-crows/cold-crows.png)
+
 ## 后续收录
 
 每件作品使用稳定的英文短名作为目录名，保留原画、小预览、可编辑源码、固定笔迹和复现说明。说明中记录库修订、种子来源、时间、画幅、渲染方式和校验值。
