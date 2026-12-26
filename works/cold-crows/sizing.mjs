@@ -28,7 +28,7 @@ function diffuse(data,w,h,r){
   return out
 }
 
-export function finish(ctx,lib,wood,bird,red){
+export function finish(ctx,lib,wood,bird,red,dry){
   const w=ctx.canvas.width,h=ctx.canvas.height,r=w/438
   const rand=lib.createRandom(174490),noise=field(rand)
   const image=ctx.createImageData(w,h),px=image.data
@@ -44,6 +44,11 @@ export function finish(ctx,lib,wood,bird,red){
   function sample(d,x,y){
     const u=Math.floor(x),v=Math.floor(y),i=u+v*w
     return mix(mix(d[i],d[i+1],x-u),mix(d[i+w],d[i+w+1],x-u),y-v)
+  }
+  // The last, drier layer still picks up the paper grain. White lifts back
+  // to the paper tone and a full black contact can deepen the wet soot.
+  function contact(i,a){
+    return mix(a,1.2-1.24*dry[4*i+1]/255,dry[4*i+3]/255)
   }
   const soot=[58,55,51],seal=[167,95,78]
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
@@ -66,6 +71,13 @@ export function finish(ctx,lib,wood,bird,red){
       const q=sample(ink,u,z),m=sample(wet,u,z),s=sample(blur,u,z)
       a=mix(mix(q,m,.48*f),s,.245*f)
       a=bound(a+.087*a*(1-a)*(tooth*.39+grit*.62+flow*1.1+sheen*.71)) * on
+    }
+    if(dry && on>0){
+      const u=x+r*(.061*tooth+.075*flow),v=y+r*(.065*grit-.052*tooth)
+      const dx=u-Math.floor(u),dy=v-Math.floor(v),j=Math.floor(u)+Math.floor(v)*w
+      const p=mix(contact(j,a),contact(j+1,a),dx)
+      const q=mix(contact(j+w,a),contact(j+w+1,a),dx)
+      a=mix(a,mix(p,q,dy),on)
     }
     const vermilion=bound(red[i]*(.92+.064*grit+.11*tooth))*on
     const tone=mix(margin,base,on)

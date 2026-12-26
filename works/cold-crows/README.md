@@ -1,24 +1,25 @@
 # 临朱耷《枯木寒鸦图》
 
-[![临朱耷《枯木寒鸦图》](preview.png)](cold-crows.png)
+[![临朱耷《枯木寒鸦图》整幅重绘](preview.png)](cold-crows.png)
 
-[临摹稿 PNG](cold-crows.png) · [固定笔迹](layers.json.gz) · [绘画源码](crows.mjs) · [作品集](../README.md)
+[高清重绘图](cold-crows.png) · [固定笔迹](layers.json.gz) · [绘画源码](scroll.mjs) · [作品集](../README.md)
 
-2026-12-26。以朱耷《枯木寒鸦图》为范本的程序化水墨临摹。左枝寒鸦仰首，右上寒鸦俯身，另两只相倚在斜枝上。枯干以宽笔和短皴相接，右下留出大片纸白。题款与残印按参考图中可辨的笔迹和轮廓近似临写。重绘无需参考图。
-
-笔路按 438 × 839 的坐标编写，在 [crows.mjs](crows.mjs) 中将坐标和笔宽放大 5 倍。画布和高清图均为 2190 × 4195，预览为 876 × 1678。库修订为 `01ae571184a579289445d11b5436ce68e66b6447`。
+2026-12-26。依据故宫博物院藏[《朱耷枯木寒鸦图轴》](https://digicol.dpm.org.cn/iView?id=5f8a3e4158664de286207a294f358d95&v=1)（新00108969）整幅重绘。左枝一鸦仰首，树梢一鸦俯身，两只都露出眼白。斜枝后鸦偏首露双目，前鸦敛目。枯干以宽笔和短皴相接，右侧垂枝收成几缕干笔。题款与残印按可辨笔迹近似临写。
 
 ## 笔迹与层序
 
-`layers.json.gz` 解压后是按绘制顺序排列的 `[名称, InkScene]` 数组，共 17 层、10,904 道普通笔触和 319 次铺染。各层的种子由 `81201 + id * 71` 确定，固定的 `id` 见 `paint()` 的 `steps` 表。局部用笔的种子保存在各绘画模块中。
+含装裱的画幅按 1290 × 2400 坐标起稿，坐标与笔宽放大 2 倍。画布和高清图均为 2580 × 4800，预览为 860 × 1600。绘图库修订为 `f237324220908b5ee077a593e67ca405fd1f618a`。
+
+`layers.json.gz` 解压后是按绘制顺序排列的 `[名称, InkScene]` 数组，共 16 层、6,476 道普通笔触和 288 次铺染。各层种子为 `108969 + i * 509`，其中 `i` 从 0 开始。局部用笔的种子保存在各模块中。
 
 | 层 | 内容 | 源码 |
 | --- | --- | --- |
-| 1–10 | 地面、枯干、斜枝、树冠与树皮皴擦 | [地面](footing.mjs)、[枯干](winter-wood.mjs)、[枝杈](limbs.mjs)、[树冠](crown.mjs)、[树皮](bark.mjs)、[接枝](finishing.mjs) |
-| 11–16 | 四只寒鸦、点睛和题款 | [高处与左枝](upper.mjs)、[斜枝双鸦](pair.mjs)、[点睛](finishing.mjs)、[题款](colophon.mjs) |
-| 17 | 右上两方印与左下残印 | [印章](colophon.mjs) |
+| 1–2 | 岸线、地面与断桩 | [岸石与断木](scroll-bank.mjs) |
+| 3–9 | 主干、枝杈、树冠、悬枝与树皮皴擦 | [枯木](scroll-wood.mjs) |
+| 10–14 | 四只寒鸦与眼喙细笔 | [四鸦](scroll-birds.mjs) |
+| 15–16 | 题款、右上两方印与左下残印 | [款印](scroll-marks.mjs) |
 
-[共用笔法](strokes.mjs)负责侧锋、铺染与短皴。Canvas 2D 使用 `classic` 配置，绝对时间 8 秒，`paperTexture` 为 0。每组首层清屏，分别取得树木、鸦与题款、印章的墨量。[纸墨合成](sizing.mjs)使用种子 `174490` 生成纸纹，并处理墨边、纸色和朱印。固定笔迹不含这一步的像素结果。
+[共用笔法](strokes.mjs)负责侧锋、铺染与短皴。Canvas 2D 使用 `classic` 配置，绝对时间 8 秒，`paperTexture` 为 0。[合成程序](scroll.mjs)分别取得树木、鸦身、题款和印章的墨量，在透明底上绘制点睛层，用种子 `256117` 生成纸纹与装裱边。固定笔迹不含合成后的像素，回放无需加载原作或临摹稿图片。
 
 ## 回放与比较
 
@@ -29,15 +30,25 @@ npm run build
 node works/cold-crows/studio.mjs
 ```
 
-打开[本地服务](studio.mjs)打印的地址，按 Ctrl+C 停止服务。[回放页](studio.html)默认读取固定笔迹，加 `?source` 从源码重绘。用 `?plain` 或 `?source&plain` 在白底上直接叠画全部笔迹，跳过纸墨合成，印章也显示为黑色。
+打开[本地服务](studio.mjs)打印的地址，按 Ctrl+C 停止服务。[回放页](studio.html)支持以下版本。
+
+| 地址参数 | 画面 | 数据来源 |
+| --- | --- | --- |
+| 无参数 | 整幅重绘 | [固定笔迹](layers.json.gz) |
+| `?source` 或 `?scroll` | 整幅重绘 | [整幅重绘源码](scroll.mjs) |
+| `?original` | [初稿](original/cold-crows.png)，2190 × 4195，17 层 | [初稿固定笔迹](original/layers.json.gz) |
+| `?original&source` | [初稿预览](original/preview.png)对应的画面 | [初稿源码](crows.mjs) |
+| `?study` | 四鸦局部重绘，2190 × 4195，18 层 | [初稿构图](crows.mjs)与[四鸦习作](gaze.mjs) |
+
+添加 `plain` 参数（如 `?plain` 或 `?original&plain`）可在白底上直接叠画笔迹，跳过纸墨合成，印章也显示为黑色。
 
 高清图由 Node.js 24.21.0 和 `@napi-rs/canvas` 1.2.1 导出，预览由高清图缩小。比较不同版本的画面时请固定 Canvas 后端、画布尺寸和纸墨设置。
 
-## SHA-256
+## 整幅重绘文件的 SHA-256
 
 | 文件 | 校验值 |
 | --- | --- |
-| `cold-crows.png` | `d25c70a4dae7917848b0d0636e0f5b04b1033dfe93366935863d2a8073bdc146` |
-| `preview.png` | `7bc0065efb36e41dec93b4b142d9fd4664f17c12197cf8aabd2f850ddd115caf` |
-| `layers.json.gz` | `2c3573af10b4a47cf49349e65a937a490ee86400f37caade78814ec9f0dbbee0` |
-| 解压后的 `layers.json` | `85f90d770c15f6842b6a18a6f45154ead74affee565e2fdef808332537058af6` |
+| `cold-crows.png` | `af284b33f6d391d62f0053b6bd347162a4a86a40bf5770fdb0b938f1ee61964c` |
+| `preview.png` | `e22111699ffed61369c6f45983eeae19bf7d62d320bc93fe42d93306ca8c85f3` |
+| `layers.json.gz` | `0659dfadd935a0c144b0bb06c93caa8171b18dffd3c22ff6cda59b85a7ed866d` |
+| 解压后的 `layers.json` | `9ce73e56cb204c9cda1374916a733cc349c5b0cd870bc7037274b632a4b5f925` |

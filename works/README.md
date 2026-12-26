@@ -22,7 +22,7 @@
 
 ## [临朱耷《枯木寒鸦图》](cold-crows/README.md)
 
-2026-12-26 · 2190 × 4195 · 17 层 · [临摹稿](cold-crows/cold-crows.png) · [源码](cold-crows/crows.mjs) · [固定笔迹](cold-crows/layers.json.gz)
+2026-12-26 · 2580 × 4800 · 16 层 · [整幅重绘](cold-crows/cold-crows.png) · [源码](cold-crows/scroll.mjs) · [固定笔迹](cold-crows/layers.json.gz)
 
 [![临朱耷《枯木寒鸦图》](cold-crows/preview.png)](cold-crows/cold-crows.png)
 

@@ -5,30 +5,35 @@
 <title>临朱耷《枯木寒鸦图》</title>
 <style>
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #e6dfd4; }
-  canvas { display: block; width: min(100vw, calc(100dvh * 438 / 839)); height: auto; }
+  canvas { display: block; max-height: 100dvh; max-width: 100vw; height: auto; }
 </style>
 <canvas aria-label="临朱耷《枯木寒鸦图》"></canvas>
 <script type="module">
 import { renderCanvas } from './dist/canvas.js'
 import { createInkScene, createRandom } from './dist/core.js'
 import { sampleStrokePath } from './dist/path.js'
-import { width, height, paint, render } from './crows.mjs'
 
 const lib = { createInkScene, createRandom, sampleStrokePath, renderCanvas }
 const params = new URLSearchParams(location.search)
 const canvas = document.querySelector('canvas')
-canvas.width = width
-canvas.height = height
+const study = params.has('study')
+const original = params.has('original')
+const source = params.has('source') || params.has('scroll')
 
-async function loadLayers() {
-  if (params.has('source')) return paint(lib)
-  const response = await fetch('./layers.json')
+async function loadLayers(paint) {
+  if (study) return paint(lib, await import('./gaze.mjs'))
+  if (source) return paint(lib)
+  const response = await fetch(original ? './original/layers.json' : './layers.json')
   if (!response.ok) throw new Error('无法读取固定笔迹')
   return response.json()
 }
 
 try {
-  const layers = await loadLayers()
+  const { width, height, paint, render } = study || original
+    ? await import('./crows.mjs') : await import('./scroll.mjs')
+  canvas.width = width
+  canvas.height = height
+  const layers = await loadLayers(paint)
   const count = layers.reduce((sum, [, scene]) => sum + scene.marks.length, 0)
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (params.has('plain')) {
@@ -38,7 +43,8 @@ try {
   } else {
     render(ctx, lib, layers)
   }
-  document.title += ' / ' + (params.has('source') ? '源码' : '笔迹') + ' / ' + count
+  const name = study ? '四鸦习作' : original ? '初稿' : '整幅重绘'
+  document.title += ' / ' + name + (study || source ? '源码' : '笔迹') + ' / ' + count
 } catch (error) {
   canvas.replaceWith(document.createTextNode(error.message))
   throw error
