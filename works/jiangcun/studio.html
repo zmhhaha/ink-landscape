@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>临唐寅《江村高士图》</title>
+<style>
+  body { margin: 0; min-height: 100dvh; display: grid; place-content: center; justify-items: center; background: #e6dfd4; color: #51402f; }
+  canvas { max-height: calc(100dvh - 3rem); max-width: 100vw; height: auto; }
+  nav { display: flex; align-items: center; gap: 1.5rem; height: 3rem; }
+  a { color: inherit; text-underline-offset: .25em; }
+</style>
+<p role="status">正在绘制《江村高士图》…</p>
+<canvas aria-label="临唐寅《江村高士图》" hidden></canvas>
+<nav><a href="?full">固定笔迹</a><a download="江村高士图.png">保存 PNG</a><a href="?full&source">源码重绘</a></nav>
+<script type="module">
+const status = document.querySelector('[role=status]')
+const canvas = document.querySelector('canvas')
+const [switchView, save, sourceLink] = document.querySelectorAll('a')
+const params = new URLSearchParams(location.search)
+const full = params.has('full')
+const frozen = full && !params.has('source')
+if (full) {
+  switchView.href = './'
+  switchView.textContent = '返回预览'
+  if (!frozen) {
+    sourceLink.href = '?full'
+    sourceLink.textContent = '固定笔迹'
+  }
+}
+async function readLayers() {
+  const response = await fetch('./layers.json')
+  if (!response.ok) throw new Error('无法读取固定笔迹')
+  return response.json()
+}
+try {
+  const [{ paint, render, scale }, { createInkScene, createRandom }, { sampleStrokePath }, { renderCanvas }] =
+    await Promise.all([import('./jiangcun.mjs'), import('./dist/core.js'), import('./dist/path.js'), import('./dist/canvas.js')])
+  const lib = { createInkScene, createRandom, sampleStrokePath, renderCanvas }
+  const layers = frozen ? await readLayers() : paint(lib, full ? scale : 1)
+  const { width, height } = layers[0][1]
+  canvas.width = width
+  canvas.height = height
+  render(canvas.getContext('2d', { willReadFrequently: true }), lib, layers)
+  status.hidden = true
+  canvas.hidden = false
+  document.title += (frozen ? ' / 固定笔迹' : ' / 源码') + ' / ' + width + ' × ' + height
+  canvas.toBlob(blob => {
+    if (blob) {
+      save.href = URL.createObjectURL(blob)
+      save.download = '江村高士图-' + width + 'x' + height + '.png'
+    } else {
+      save.textContent = '无法导出 PNG'
+    }
+  })
+} catch (err) {
+  status.textContent = '绘制失败，请先在仓库根目录运行 npm run build。' + err.message
+  throw err
+}
+</script>
+</html>

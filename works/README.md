@@ -26,6 +26,12 @@
 
 [![临朱耷《枯木寒鸦图》](cold-crows/preview.png)](cold-crows/cold-crows.png)
 
+## [临唐寅《江村高士图》](jiangcun/README.md)
+
+2026-12-29 · 2700 × 6291 · 20 层 · [第二稿](jiangcun/jiangcun.png) · [源码](jiangcun/jiangcun.mjs) · [固定笔迹](jiangcun/layers.json.gz)
+
+[![临唐寅《江村高士图》第二稿](jiangcun/preview.png)](jiangcun/jiangcun.png)
+
 ## 后续收录
 
 每件作品使用稳定的英文短名作为目录名，保留原画、小预览、可编辑源码、固定笔迹和复现说明。说明中记录库修订、种子来源、时间、画幅、渲染方式和校验值。
